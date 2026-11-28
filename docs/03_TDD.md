@@ -9,6 +9,22 @@ and ESP32-S3 sample paths. Review the HW-034 build/flash/serial/photo record
 with its ordinary single-CS scope. Run verify.sh and check documentation
 links without treating the result as a firmware or hardware test.
 
+## ES8311 module synchronization (2026-11-28)
+
+Compare emitted driver, Kconfig, binding and test sources with the recorded
+upstream revisions. Run all 100 cases and shuffled repeats on 32-bit and
+64-bit native_sim with GCC and Clang against pinned Zephyr `697b32395`; run
+64-bit address/undefined-behavior sanitizers. Confirm the emulator is linked
+only into its test app, and compile the production codec with emulation
+enabled but without the test backend. Build the StickS3 default, audio,
+audio-rate-sweep and I2S-stress configurations. Run verify.sh and the existing
+scoped compliance checks. Record these as host/build results; retain the
+original limits of historical board runs. Exercise the actual app stream
+helper with the real emulated codec: show that the legacy output-only call
+leaves RX muted, then check RX start/stop ordering, direction isolation and
+rollback on I2S/codec start errors. Trace all app cleanup paths, including
+the rate sweep, for codec stop before transport DROP or DRAIN.
+
 ## Testing philosophy
 
 Embedded board-port TDD is not only unit testing. It combines:

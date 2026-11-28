@@ -33,7 +33,10 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 [ -f "$Z/drivers/audio/Kconfig" ] || { echo "not a Zephyr tree: $Z" >&2; exit 1; }
 
 echo "-- generating the upstream form of the driver --"
-python3 "$here/scripts/sync_es8311_upstream.py" "$Z/drivers/audio"
+generated=$(mktemp -d)
+trap 'rm -rf "$generated"' EXIT
+python3 "$here/scripts/sync_es8311_upstream.py" "$generated"
+cp "$generated/es8311.c" "$generated/Kconfig.es8311" "$Z/drivers/audio/"
 
 echo "-- binding --"
 cp "$here/dts/bindings/audio/everest,es8311.yaml" "$Z/dts/bindings/audio/"

@@ -36,7 +36,7 @@ regulator*, *ST7789P3 Zephyr display*.
 | --- | --- |
 | Does Zephyr support the M5Stack StickS3? | Yes, the board is upstream as `m5stack_sticks3`. |
 | What do the board logs cover? | Boot/console, buttons, BMI270 IMU and LCD; see the validation matrix for later audio/IR experiments and their revisions. |
-| What remains? | M5PM1 charge/status integration, Grove, RMT integration and low-power measurements. The older ES8311 module copy also needs synchronization with the merged upstream driver. |
+| What remains? | M5PM1 charge/status integration, Grove, RMT integration and low-power measurements. The synchronized ES8311 codec needs a new board run. |
 | How is the LCD powered? | A `regulator-fixed` uses the upstream M5PM1 GPIO controller to gate the L3B rail. |
 
 ## Hardware
@@ -48,7 +48,7 @@ regulator*, *ST7789P3 Zephyr display*.
 | IMU | Bosch BMI270 | I²C `0x68` (G48/G47) | runtime-verified |
 | Display | ST7789P3 135×240 | SPI2 (mipi-dbi-spi), CS G41, offsets x=52/y=40 | runtime-verified |
 | LCD/audio/IR power | M5PM1 PMIC | I²C `0x6e`, rail via PYG2 (L3B) | runtime-verified (LCD rail) |
-| Audio codec | ES8311 | I²C `0x18` + I²S | historical audio evidence; module synchronization pending |
+| Audio codec | ES8311 | I²C `0x18` + I²S | historical audio evidence; synchronized codec needs board validation |
 | IR TX/RX | — | G46 TX (LEDC) / G42 RX (GPIO) | historical NEC evidence; RMT integration pending |
 
 ## Quick start
@@ -96,7 +96,7 @@ build, flash and serial logs plus photo or video evidence.
 ├── docs/                             # SDD, TDD, ADRs, prior art, validation, upstream plan
 ├── app/boards/                       # StickS3 peripherals the upstream board does not describe
 ├── drivers/mfd/                      # M5PM1 native_sim emulator (the drivers are upstream)
-├── drivers/audio/                    # Older ES8311 module copy (+ native_sim emulator)
+├── drivers/audio/                    # ES8311 module copy; emulator is test-local
 ├── dts/bindings/                     # Devicetree bindings for the above
 ├── app/                              # Minimal hardware-validation app
 ├── tests/                            # Host-side integrity + native_sim ztest

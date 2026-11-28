@@ -3,10 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <limits.h>
 #include <string.h>
 
 #include <zephyr/ztest.h>
 #include <zephyr/device.h>
+#include <zephyr/init.h>
 #include <zephyr/drivers/emul.h>
 #include <zephyr/drivers/i2c.h>
 #include <zephyr/audio/codec.h>
@@ -18,47 +20,22 @@ static const struct device *const codec = DEVICE_DT_GET(CODEC_NODE);
 static const struct i2c_dt_spec es = I2C_DT_SPEC_GET(CODEC_NODE);
 static const struct emul *const emul = EMUL_DT_GET(CODEC_NODE);
 
-/*
- * A second instance, marked zephyr,deferred-init, so its init() has NOT run yet. That is
- * the only way to probe a part that was already in a hostile state before the driver first
- * touched it: device_init() returns -EALREADY on an already-initialised device, so the
- * instance above cannot be re-probed.
- */
 #define QUIESCE_NODE DT_NODELABEL(codec_quiesce)
-static const struct device *const codec_quiesce = DEVICE_DT_GET(QUIESCE_NODE);
-static const struct i2c_dt_spec es_quiesce = I2C_DT_SPEC_GET(QUIESCE_NODE);
-static const struct emul *const emul_quiesce = EMUL_DT_GET(QUIESCE_NODE);
-
 #define FOREIGN_NODE DT_NODELABEL(codec_foreign)
-static const struct device *const codec_foreign = DEVICE_DT_GET(FOREIGN_NODE);
-static const struct emul *const emul_foreign = EMUL_DT_GET(FOREIGN_NODE);
-
-#define WARM_NODE DT_NODELABEL(codec_warm)
+#define WARM_NODE    DT_NODELABEL(codec_warm)
+#define MUTE_NODE    DT_NODELABEL(codec_mute)
+#define INI_NODE     DT_NODELABEL(codec_ini)
 static const struct device *const codec_warm = DEVICE_DT_GET(WARM_NODE);
 static const struct i2c_dt_spec es_warm = I2C_DT_SPEC_GET(WARM_NODE);
-
-#define MUTE_NODE DT_NODELABEL(codec_mute)
-static const struct device *const codec_mute = DEVICE_DT_GET(MUTE_NODE);
-static const struct emul *const emul_mute = EMUL_DT_GET(MUTE_NODE);
-
-#define INI_NODE DT_NODELABEL(codec_ini)
-static const struct device *const codec_ini = DEVICE_DT_GET(INI_NODE);
-static const struct i2c_dt_spec es_ini = I2C_DT_SPEC_GET(INI_NODE);
-static const struct emul *const emul_ini = EMUL_DT_GET(INI_NODE);
 
 /* A part with every board-policy devicetree property set to its non-default value. */
 #define PROFILE_NODE DT_NODELABEL(codec_profile)
 static const struct device *const codec_profile = DEVICE_DT_GET(PROFILE_NODE);
 static const struct i2c_dt_spec es_profile = I2C_DT_SPEC_GET(PROFILE_NODE);
 
-/* Emulator test backend (defined in drivers/audio/emul_es8311.c). */
-#include <emul_es8311.h>
+#include "emul_es8311.h"
 
-/*
- * ES8311 register map (the subset the driver touches), named after the fields
- * the Everest ES8311 user guide actually puts there: 0x03/0x04 are oversampling
- * rates and 0x05 holds the ADC and DAC clock dividers, not the other way round.
- */
+/* Register fields used by the assertions. */
 #define ES8311_REG_RESET       0x00
 #define ES8311_REG_CLK_MANAGER 0x01
 #define ES8311_REG_CLK_PRE     0x02 /* DIV_PRE, MULT_PRE */
@@ -90,11 +67,7 @@ static const struct i2c_dt_spec es_profile = I2C_DT_SPEC_GET(PROFILE_NODE);
 #define ES8311_REG_CHIP_ID1    0xFD
 #define ES8311_REG_CHIP_ID2    0xFE
 
-/*
- * The registers the driver used to depend on and never write. Every one of them is a
- * state a previous firmware -- or this driver's own previous boot, on a part with no
- * reset pin that a warm reboot cannot reach -- can hand it.
- */
+/* Seed inherited state that configure() must overwrite. */
 #define ES8311_REG_PWRUP_AB     0x0B
 #define ES8311_REG_PWRUP_C      0x0C /* power-on default 0x20: PWRUP_C = 32 */
 #define ES8311_REG_LOW_POWER    0x0F
@@ -121,12 +94,7 @@ static const struct i2c_dt_spec es_profile = I2C_DT_SPEC_GET(PROFILE_NODE);
 #define ES8311_DAC_MUTE_ON   0x60U
 #define ES8311_DAC_MUTE_OFF  0x00U
 
-/*
- * 0x09 bit 7, SDP_IN_SEL: the half of the stereo I2S frame the mono DAC takes. 0 is the left
- * slot and is the reset default; 1 is the right. It exists only on 0x09 -- the datasheet's
- * 0x0A table starts at bit 6. The driver always writes it clear, so the DAC always plays the
- * left slot, and on a part that is never reset that is a normalisation and not an accident.
- */
+/* SDP_IN bit 7 selects the right slot; the default node selects the left slot. */
 #define ES8311_SDP_IN_SEL_RIGHT 0x80U
 
 /* Every rate the driver accepts, and the 256fs master clock each one implies. */
@@ -147,11 +115,7 @@ static void reg_put(uint8_t r, uint8_t v)
 	zassert_ok(i2c_reg_write_byte_dt(&es, r, v), "i2c write of 0x%02x failed", r);
 }
 
-/*
- * A configuration on the EXTERNAL MCLK pin, at the 256fs the driver's dividers assume.
- * That is the mode which serves every supported rate, so it is what most tests use; the
- * BCLK-derived mode is narrower and has make_cfg_bclk() below.
- */
+/* External 256fs MCLK supports every rate in the test table. */
 static void make_cfg(struct audio_codec_cfg *cfg, uint32_t rate, audio_route_t route)
 {
 	memset(cfg, 0, sizeof(*cfg));
@@ -161,12 +125,7 @@ static void make_cfg(struct audio_codec_cfg *cfg, uint32_t rate, audio_route_t r
 	cfg->dai_cfg.i2s.word_size = AUDIO_PCM_WIDTH_16_BITS;
 	cfg->dai_cfg.i2s.channels = 2;
 	cfg->dai_cfg.i2s.frame_clk_freq = rate;
-	/*
-	 * The codec-local clock role. This part is always the target (the I2S controller drives
-	 * BCLK and LRCK), which is exactly what samples/drivers/i2s/i2s_codec passes to the codec
-	 * when the SoC supplies the clock. options == 0 would be CONTROLLER|CONTROLLER -- the one
-	 * role this codec cannot fill -- so every test must set it, not inherit the memset zero.
-	 */
+	/* The clock-role flags describe the codec endpoint. */
 	cfg->dai_cfg.i2s.options = I2S_OPT_BIT_CLK_TARGET | I2S_OPT_FRAME_CLK_TARGET;
 }
 
@@ -183,11 +142,114 @@ static void make_cfg_16k_16bit(struct audio_codec_cfg *cfg)
 	make_cfg(cfg, AUDIO_PCM_RATE_16K, AUDIO_ROUTE_PLAYBACK);
 }
 
-/*
- * The driver reads the chip-id registers (0xFD/0xFE) in init(). The emulator
- * seeds them to 0x83/0x11, so a readable identity proves the bus is wired and
- * init() ran.
- */
+enum init_case {
+	INIT_FOREIGN,
+	INIT_WARM,
+	INIT_QUIESCE_FAILURE,
+	INIT_READ_FAILURE,
+	INIT_RELEASE_FAILURE,
+	INIT_CASE_COUNT,
+};
+
+struct init_probe {
+	const struct device *dev;
+	const struct emul *emul;
+	struct i2c_dt_spec bus;
+	int fault_reg;
+	bool read_fault;
+	bool foreign_id;
+	bool ready_before;
+	bool ready_after;
+	int seed_ret;
+	int init_ret;
+	int snapshot_ret;
+	int writes;
+	unsigned int calls;
+	uint8_t regs[256];
+};
+
+#define INIT_PROBE(node, reg, read, foreign)                                                       \
+	{                                                                                          \
+		.dev = DEVICE_DT_GET(node),                                                        \
+		.emul = EMUL_DT_GET(node),                                                         \
+		.bus = I2C_DT_SPEC_GET(node),                                                      \
+		.fault_reg = (reg),                                                                \
+		.read_fault = (read),                                                              \
+		.foreign_id = (foreign),                                                           \
+	}
+
+static struct init_probe init_probes[INIT_CASE_COUNT] = {
+	[INIT_FOREIGN] = INIT_PROBE(FOREIGN_NODE, -1, false, true),
+	[INIT_WARM] = INIT_PROBE(WARM_NODE, -1, false, false),
+	[INIT_QUIESCE_FAILURE] = INIT_PROBE(QUIESCE_NODE, ES8311_REG_SDP_IN, false, false),
+	[INIT_READ_FAILURE] = INIT_PROBE(MUTE_NODE, -1, true, false),
+	[INIT_RELEASE_FAILURE] = INIT_PROBE(INI_NODE, ES8311_REG_INI, false, false),
+};
+
+/* Probe once per boot; repeated tests inspect the same immutable init observations. */
+static int capture_init_results(void)
+{
+	static const struct {
+		uint8_t reg;
+		uint8_t val;
+	} warm_state[] = {
+		{ES8311_REG_DAC_MUTE, ES8311_DAC_MUTE_OFF},
+		{ES8311_REG_SYSTEM_12, 0x00U},
+		{ES8311_REG_SYSTEM_0E, 0x02U},
+		{ES8311_REG_ADC_PGA, 0x1AU},
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(init_probes); i++) {
+		struct init_probe *probe = &init_probes[i];
+
+		probe->ready_before = device_is_ready(probe->dev);
+		for (size_t j = 0; j < ARRAY_SIZE(warm_state); j++) {
+			probe->seed_ret = i2c_reg_write_byte_dt(&probe->bus, warm_state[j].reg,
+								warm_state[j].val);
+			if (probe->seed_ret < 0) {
+				break;
+			}
+		}
+		if (probe->seed_ret < 0) {
+			continue;
+		}
+
+		if (probe->foreign_id) {
+			emul_es8311_set_chip_id(probe->emul, 0x00U, 0x00U);
+		}
+		emul_es8311_reset_log(probe->emul);
+		emul_es8311_fail_write_to(probe->emul, probe->fault_reg);
+		emul_es8311_fail_reads(probe->emul, probe->read_fault);
+		probe->calls++;
+		probe->init_ret = device_init(probe->dev);
+		probe->ready_after = device_is_ready(probe->dev);
+		probe->writes = emul_es8311_write_count(probe->emul);
+		emul_es8311_fail_write_to(probe->emul, -1);
+		emul_es8311_fail_reads(probe->emul, false);
+		probe->snapshot_ret =
+			i2c_burst_read_dt(&probe->bus, 0, probe->regs, sizeof(probe->regs));
+	}
+
+	return 0;
+}
+
+SYS_INIT(capture_init_results, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
+
+static const struct init_probe *check_init(enum init_case which, int expected_ret)
+{
+	const struct init_probe *probe = &init_probes[which];
+
+	zassert_ok(probe->seed_ret, "Failed to seed init case %d", which);
+	zassert_equal(probe->calls, 1U, "Init case %d did not probe exactly once", which);
+	zassert_false(probe->ready_before, "Init case %d was already initialized", which);
+	zassert_equal(probe->init_ret, expected_ret, "Unexpected init result for case %d", which);
+	zassert_equal(probe->ready_after, expected_ret == 0, "Unexpected readiness for case %d",
+		      which);
+	zassert_ok(probe->snapshot_ret, "Failed to capture init case %d", which);
+
+	return probe;
+}
+
 ZTEST(es8311, test_init_reads_chip_id)
 {
 	zassert_true(device_is_ready(codec), "codec device not ready");
@@ -195,46 +257,14 @@ ZTEST(es8311, test_init_reads_chip_id)
 	zassert_equal(reg_get(ES8311_REG_CHIP_ID2), 0x11U, "chip id2 should read 0x11");
 }
 
-/*
- * A part at this address that is not an ES8311 must not come up ready. The driver
- * used to log a warning and return success, which meant the identity check had no
- * effect at all: the device went ready and every later register write went to
- * whatever part was really there. Seed a wrong id, force init() to re-run, and
- * assert it now fails with -ENODEV and leaves the device NOT ready.
- */
 ZTEST(es8311, test_init_wrong_chip_id_is_fatal)
 {
-	/*
-	 * A foreign part at this address must be refused, and refused fatally: a chip-id
-	 * check that leaves the device ready is not a check, because every later register
-	 * write then goes to whatever is really there.
-	 *
-	 * It runs against its own never-initialised instance rather than faking a re-probe by
-	 * writing Zephyr's internal device state. That state is not a test contract, and
-	 * writing it left the shared instance un-ready for every test after this one whenever
-	 * the restore was missed.
-	 *
-	 * 0x0000 is deliberately the identity used: it is what a pulled-down bus answers, and
-	 * the reading a driver is most tempted to treat as a recoverable symptom rather than a
-	 * rejection. It is rejected, and nothing at all is written to it.
-	 */
-	zassert_false(device_is_ready(codec_foreign), "the deferred instance must not be up yet");
+	const struct init_probe *probe = check_init(INIT_FOREIGN, -ENODEV);
 
-	emul_es8311_set_chip_id(emul_foreign, 0x00U, 0x00U);
-	emul_es8311_reset_log(emul_foreign);
-
-	zassert_equal(device_init(codec_foreign), -ENODEV,
-		      "init() must reject a part that cannot identify itself as an ES8311");
-	zassert_false(device_is_ready(codec_foreign), "a foreign part must not be left ready");
-	zassert_equal(emul_es8311_write_count(emul_foreign), 0,
-		      "an unidentified device must not receive a single register write");
+	zassert_equal(probe->writes, 0, "An unidentified device received register writes");
 }
 
-/*
- * configure() for 16 kHz / 16-bit must emit the expected register sequence.
- * Seed every touched register to the opposite of the expected value first, so
- * each assertion requires a real write by the driver.
- */
+/* Seed different values so each assertion requires a register write. */
 ZTEST(es8311, test_configure_16k_16bit_sequence)
 {
 	struct audio_codec_cfg cfg;
@@ -260,11 +290,11 @@ ZTEST(es8311, test_configure_16k_16bit_sequence)
 
 	/* CSM on. */
 	zassert_equal(reg_get(ES8311_REG_RESET), 0x80U, "0x00 should be 0x80");
-	/* Master clock from BCLK, and the ADC's clocks gated off on a playback route. */
+	/* External MCLK with the unused ADC clocks gated off. */
 	zassert_equal(reg_get(ES8311_REG_CLK_MANAGER), 0x35U, "0x01 should be 0x35");
 	/* DIV_PRE = 1, MULT_PRE = x1: an external MCLK is already 256fs. */
 	zassert_equal(reg_get(ES8311_REG_CLK_PRE), 0x00U, "0x02 should be 0x00");
-	/* BCLK_CON clear, so the codec stays the I2S clock slave. */
+	/* BCLK_CON clear, so the codec stays the I2S clock target. */
 	zassert_equal(reg_get(ES8311_REG_CLK_BCLK), 0x03U, "0x06 should be 0x03");
 	/* DIV_LRCK low byte. */
 	zassert_equal(reg_get(ES8311_REG_CLK_LRCK_L), 0xFFU, "0x08 should be 0xFF");
@@ -282,17 +312,12 @@ ZTEST(es8311, test_configure_16k_16bit_sequence)
 	/* The cached DAC volume is programmed. The fixture leaves it at 0 dB, which is 0xBF. */
 	zassert_equal(reg_get(ES8311_REG_DAC_VOLUME), 0xBFU,
 		      "0x32 should carry the cached volume (0 dB = 0xBF)");
-	/* Muted at end of configure: configure() leaves the output stopped, start_output() unmutes.
-	 */
+
 	zassert_equal(
 		reg_get(ES8311_REG_DAC_MUTE), 0x60U,
 		"0x31 should be MUTED after configure (0x60): configure() is not start_output()");
 
-	/*
-	 * A playback-only route owes the caller a microphone that is off, not merely
-	 * one whose data is being thrown away. The ADC is powered down, its serial
-	 * port is muted, and the microphone is taken off the input mux.
-	 */
+	/* A playback-only route must power down and disconnect the capture input. */
 	zassert_equal(reg_get(ES8311_REG_SYSTEM_0E), 0x62U,
 		      "0x0E: the ADC must be powered down on a playback-only route");
 	zassert_equal(reg_get(ES8311_REG_ADC_PGA), 0x00U,
@@ -301,10 +326,7 @@ ZTEST(es8311, test_configure_16k_16bit_sequence)
 		      "0x0A: the ADC serial port must be muted");
 }
 
-/*
- * Within configure(), reset (0x00) must precede the clock manager (0x01), and
- * the analog power-up (0x0D) must precede the DAC power-up (0x12).
- */
+/* CSM must precede clock programming; shared analog power must precede DAC power. */
 ZTEST(es8311, test_configure_write_order)
 {
 	struct audio_codec_cfg cfg;
@@ -329,15 +351,7 @@ ZTEST(es8311, test_configure_write_order)
 		if (r == ES8311_REG_SYSTEM_0D && ana_idx < 0) {
 			ana_idx = i;
 		}
-		/*
-		 * The LAST 0x12, not the first. configure() now writes it twice: once in
-		 * the quiesce block that powers the DAC down before the clock tree moves,
-		 * and once at the end to power it back up if the route carries playback.
-		 * The constraint is about the power-UP: the analog bias and references
-		 * must be established before a converter comes up on them. Taking the
-		 * first write would be measuring the power-DOWN, which is required to
-		 * come earlier, not later.
-		 */
+		/* Check the final DAC power-up, after the initial power-down for reclocking. */
 		if (r == ES8311_REG_SYSTEM_12) {
 			dac_up_idx = i;
 		}
@@ -351,11 +365,7 @@ ZTEST(es8311, test_configure_write_order)
 		     ana_idx, dac_up_idx);
 }
 
-/*
- * configure() with a capture route must additionally emit the ADC register
- * sequence. These values target a differential analog MIC1 at 16 kHz / 16-bit.
- * PLAYBACK_CAPTURE must still emit the DAC sequence too.
- */
+/* Capture enables MIC1; full duplex must retain the playback configuration. */
 ZTEST(es8311, test_configure_capture_sequence)
 {
 	struct audio_codec_cfg cfg;
@@ -401,20 +411,12 @@ ZTEST(es8311, test_configure_capture_sequence)
 	zassert_equal(reg_get(ES8311_REG_SYSTEM_12), 0x00U, "0x12 (DAC power) should be 0x00");
 }
 
-/*
- * A capture-only route powers the ADC up and the DAC DOWN.
- *
- * The previous version of this test asserted that 0x12 was left untouched, which
- * did not describe correct behaviour: it described the bug. Register 0x00 does
- * not reset the register file, so a DAC a previous PLAYBACK_CAPTURE route powered
- * up stays powered, and the speaker path stays live behind a caller that asked
- * for capture only.
- */
+/* A capture-only reconfiguration must power down a previously active DAC. */
 ZTEST(es8311, test_configure_capture_only)
 {
 	struct audio_codec_cfg cfg;
 
-	/* Come from a route that had the DAC up, which is the case that used to leak. */
+	/* Come from a route that had the DAC up. */
 	make_cfg(&cfg, AUDIO_PCM_RATE_16K, AUDIO_ROUTE_PLAYBACK_CAPTURE);
 	zassert_ok(audio_codec_configure(codec, &cfg), "configure(PLAYBACK_CAPTURE) failed");
 	zassert_equal(reg_get(ES8311_REG_SYSTEM_12), 0x00U, "the DAC should be up here");
@@ -434,11 +436,7 @@ ZTEST(es8311, test_configure_capture_only)
 		      "0x09: the DAC serial port must be muted");
 }
 
-/*
- * The other direction of the same defect: going from PLAYBACK_CAPTURE to
- * PLAYBACK must take the microphone down, not just stop reading it. A muted
- * serial port would leave the PGA and the modulator running on a live mic.
- */
+/* Dropping capture must disconnect MIC1 and power down the ADC. */
 ZTEST(es8311, test_route_transition_drops_the_microphone)
 {
 	struct audio_codec_cfg cfg;
@@ -464,12 +462,6 @@ ZTEST(es8311, test_route_transition_drops_the_microphone)
 	zassert_equal(reg_get(ES8311_REG_SYSTEM_12), 0x00U, "the DAC must still be up");
 }
 
-/*
- * And the properties must respect the route too. On a playback-only route,
- * apply_properties() must not clear the microphone's serial-port mute that
- * configure() just set: the cached input state is not a licence to re-open a
- * path the route took down.
- */
 ZTEST(es8311, test_apply_properties_respects_the_route)
 {
 	struct audio_codec_cfg cfg;
@@ -491,22 +483,7 @@ ZTEST(es8311, test_apply_properties_respects_the_route)
 		      "does not carry capture");
 }
 
-/*
- * The clock tree is ratiometric: the master clock is 8 * BCLK, and a 16-bit
- * stereo frame carries 32 bit clocks, so the master clock is 256 * Fs at every
- * supported rate. Every DIVIDER therefore takes one value at every rate.
- *
- * DAC_OSR is not a divider, and this test used to assert it was. 0x04 holds an
- * oversampling rate in multiples of fs (datasheet rev 8.0: field N means 4N * fs),
- * so the ratiometric argument never covered it, and asserting one value at every
- * rate was encoding a claim the datasheet does not support. The driver now follows
- * the vendor table, which uses 128 * fs at and below 16 kHz and 64 * fs above it.
- *
- * ADC_OSR, in the neighbouring register, really is rate-independent: every
- * single-speed row of the vendor coefficient table carries adc_osr 0x10. So the
- * two are asserted differently on purpose, and a regression that made 0x04
- * constant again would fail here.
- */
+/* The 256fs dividers stay constant; DAC oversampling changes above 16 kHz. */
 ZTEST(es8311, test_configure_all_supported_rates)
 {
 	struct audio_codec_cfg cfg;
@@ -553,11 +530,7 @@ ZTEST(es8311, test_configure_rejects_bad_rates)
 	}
 }
 
-/*
- * The master clock is derived from BCLK, so the frame has to carry 32 bit
- * clocks for the clock tree to land on 256fs. A 24-bit frame carries 48 and a
- * 32-bit frame 64, which would silently shift the pitch: both must be rejected.
- */
+/* Only a two-slot, 16-bit frame matches the programmed clock ratios. */
 ZTEST(es8311, test_configure_rejects_non_16bit_word)
 {
 	struct audio_codec_cfg cfg;
@@ -573,11 +546,6 @@ ZTEST(es8311, test_configure_rejects_non_16bit_word)
 		      "32-bit words must be rejected (BCLK-derived MCLK needs 16-bit)");
 }
 
-/*
- * mclk_freq selects the clock source. Zero derives it from BCLK; anything else names
- * the frequency present on the MCLK pin, and only 256fs matches the dividers the
- * driver writes. A wrong figure describes a clock the part is not being given.
- */
 ZTEST(es8311, test_external_mclk_must_be_256fs)
 {
 	struct audio_codec_cfg cfg;
@@ -607,11 +575,7 @@ ZTEST(es8311, test_external_mclk_must_be_256fs)
 	}
 }
 
-/*
- * The BCLK-derived mode runs the x8 multiplier off SCLK, so it is bounded by the
- * published multiplier-input minimum. On a 16-bit stereo frame SCLK is 32fs, which
- * clears 1 MHz only from 32 kHz up.
- */
+/* BCLK multiplication requires an input above 1 MHz at the supported supply voltages. */
 ZTEST(es8311, test_bclk_derived_clock_is_limited_to_compliant_rates)
 {
 	static const uint32_t compliant[] = {32000U, 44100U, 48000U};
@@ -686,10 +650,6 @@ ZTEST(es8311, test_configure_rejects_unsupported)
 		      "inverted bit clock must be rejected");
 }
 
-/*
- * OUTPUT_VOLUME set_property + apply_properties must write the DAC volume
- * register (0x32). 0 dB maps to code 0xBF.
- */
 ZTEST(es8311, test_set_volume)
 {
 	audio_property_value_t val = {.vol = 0};
@@ -707,29 +667,29 @@ ZTEST(es8311, test_set_volume)
 /* The dB-to-code mapping must clamp at both ends of the register range. */
 ZTEST(es8311, test_volume_clamps)
 {
-	audio_property_value_t val;
+	static const struct {
+		int db;
+		uint8_t code;
+	} levels[] = {
+		{INT_MIN, 0x01U}, {-96, 0x01U}, {-95, 0x01U}, {-94, 0x03U},     {0, 0xBFU},
+		{31, 0xFDU},      {32, 0xFFU},  {33, 0xFFU},  {INT_MAX, 0xFFU},
+	};
 
-	val.vol = 1000;
-	zassert_ok(audio_codec_set_property(codec, AUDIO_PROPERTY_OUTPUT_VOLUME, AUDIO_CHANNEL_ALL,
-					    val),
-		   "set OUTPUT_VOLUME(+1000 dB) failed");
-	zassert_ok(audio_codec_apply_properties(codec), "apply_properties failed");
-	zassert_equal(reg_get(ES8311_REG_DAC_VOLUME), 0xFFU,
-		      "an absurdly high volume must clamp to the 0xFF maximum");
+	for (size_t i = 0; i < ARRAY_SIZE(levels); i++) {
+		audio_property_value_t val = {.vol = levels[i].db};
 
-	val.vol = -1000;
-	zassert_ok(audio_codec_set_property(codec, AUDIO_PROPERTY_OUTPUT_VOLUME, AUDIO_CHANNEL_ALL,
-					    val),
-		   "set OUTPUT_VOLUME(-1000 dB) failed");
-	zassert_ok(audio_codec_apply_properties(codec), "apply_properties failed");
-	zassert_equal(reg_get(ES8311_REG_DAC_VOLUME), 0x01U,
-		      "an absurdly low volume must clamp to the -95 dB code");
+		zassert_ok(audio_codec_set_property(codec, AUDIO_PROPERTY_OUTPUT_VOLUME,
+						    AUDIO_CHANNEL_ALL, val));
+		zassert_ok(audio_codec_set_property(codec, AUDIO_PROPERTY_INPUT_VOLUME,
+						    AUDIO_CHANNEL_ALL, val));
+		zassert_ok(audio_codec_apply_properties(codec));
+		zassert_equal(reg_get(ES8311_REG_DAC_VOLUME), levels[i].code,
+			      "wrong output code for %d dB", levels[i].db);
+		zassert_equal(reg_get(ES8311_REG_ADC_VOLUME), levels[i].code,
+			      "wrong input code for %d dB", levels[i].db);
+	}
 }
 
-/*
- * OUTPUT_MUTE set_property + apply_properties must write the DAC mute field
- * (0x31 bits [6:5]).
- */
 ZTEST(es8311, test_set_mute)
 {
 	audio_property_value_t mute = {.mute = true};
@@ -771,13 +731,16 @@ ZTEST(es8311, test_start_stop_output)
 		      "start_output() must unmute again");
 }
 
-/*
- * A duplicate start_output() on an already-started output is a no-op: it must not re-issue the
- * unmute, so a transient error on that redundant write cannot glitch a running stream to a
- * best-effort stop. tas2563 guards the same way.
- */
+/* A repeated start must not submit another unmute. */
 ZTEST(es8311, test_duplicate_start_output_is_a_noop)
 {
+	const audio_property_value_t muted = {.mute = true};
+	const audio_property_value_t quiet = {.vol = -40};
+
+	zassert_ok(audio_codec_set_property(codec, AUDIO_PROPERTY_OUTPUT_MUTE, AUDIO_CHANNEL_ALL,
+					    muted));
+	zassert_ok(audio_codec_set_property(codec, AUDIO_PROPERTY_OUTPUT_VOLUME, AUDIO_CHANNEL_ALL,
+					    quiet));
 	/* The output is started (fixture). Re-start it with the DAC-mute write armed to fail. */
 	emul_es8311_reset_log(emul);
 	emul_es8311_fail_write_to(emul, ES8311_REG_DAC_MUTE);
@@ -788,15 +751,13 @@ ZTEST(es8311, test_duplicate_start_output_is_a_noop)
 		      "a duplicate start_output() must issue no I2C writes");
 	zassert_equal(reg_get(ES8311_REG_DAC_MUTE) & 0x60U, 0x00U,
 		      "a duplicate start_output() must leave the running stream unmuted");
+	zassert_equal(reg_get(ES8311_REG_DAC_VOLUME), 0xBFU);
+	zassert_ok(audio_codec_apply_properties(codec));
+	zassert_equal(reg_get(ES8311_REG_DAC_MUTE), ES8311_DAC_MUTE_ON);
+	zassert_equal(reg_get(ES8311_REG_DAC_VOLUME), 0x6FU);
 }
 
-/*
- * A pending OUTPUT_MUTE + a stop_output() whose mute glitched + start_output() must NOT leave the
- * speaker live. start_output() ESTABLISHES the hardware state it claims: with a pending mute it
- * writes the mute, it does not merely flip the lifecycle flag. Without that, the invariant
- * "audible only when playback && !output_mute && !output_stopped" is violated -- output_mute is
- * set, yet the DAC is live.
- */
+/* Starting after a failed stop must still honor a pending mute property. */
 ZTEST(es8311, test_pending_mute_survives_a_glitched_stop_then_start)
 {
 	audio_property_value_t mute = {.mute = true};
@@ -822,12 +783,6 @@ ZTEST(es8311, test_pending_mute_survives_a_glitched_stop_then_start)
 		"the pending mute was lost across a glitched stop/start");
 }
 
-/*
- * stop_output() marks the output STOPPED, and a later configure() has to respect that: a route
- * reconfigured after an explicit stop must come up muted, or reconfiguring a stopped stream would
- * silently start the speaker. This is the output_stopped half of the lifecycle split -- distinct
- * from OUTPUT_MUTE, which test_pending_output_mute_survives_start_stop covers.
- */
 ZTEST(es8311, test_stop_output_state_survives_configure)
 {
 	struct audio_codec_cfg cfg;
@@ -841,13 +796,7 @@ ZTEST(es8311, test_stop_output_state_survives_configure)
 		      "configure() must re-apply the cached mute state, not unmute");
 }
 
-/*
- * configure() leaves the output STOPPED, whatever the lifecycle was before -- so a RECONFIGURE of
- * a started output comes up muted, the lifecycle is left stopped (a later apply_properties() must
- * NOT unmute -- only start_output() may), and a configure() that FAILED while started does not let
- * the retry self-unmute the DAC. That last case is the pre-split hazard: started -> failed
- * reconfigure -> retry -> speaker live with no start_output().
- */
+/* A retry after failed reconfiguration must not restart playback implicitly. */
 ZTEST(es8311, test_configure_leaves_the_output_stopped)
 {
 	struct audio_codec_cfg cfg;
@@ -884,11 +833,6 @@ ZTEST(es8311, test_configure_leaves_the_output_stopped)
 		      "after a failed configure, the retry must come up MUTED, not self-unmute");
 }
 
-/*
- * start_output()'s error policy matches apply_properties() and tas2563: the lifecycle is marked
- * started only if the unmute SUCCEEDS. An unmute that fails before it lands leaves the output
- * STOPPED, so a later apply_properties() re-mutes rather than unmutes.
- */
 ZTEST(es8311, test_start_output_that_fails_before_effect_stays_stopped)
 {
 	struct audio_codec_cfg cfg;
@@ -902,16 +846,11 @@ ZTEST(es8311, test_start_output_that_fails_before_effect_stays_stopped)
 
 	reg_put(ES8311_REG_DAC_MUTE, ES8311_DAC_MUTE_OFF);
 	zassert_ok(audio_codec_apply_properties(codec), "apply failed");
-	zassert_equal(
-		reg_get(ES8311_REG_DAC_MUTE) & 0x60U, 0x60U,
-		"start_output() whose unmute failed must leave the output STOPPED, so a later "
-		"apply_properties() re-mutes rather than unmutes");
+	zassert_equal(reg_get(ES8311_REG_DAC_MUTE) & 0x60U, 0x60U,
+		      "start_output() that failed must leave the output STOPPED, so a later "
+		      "apply_properties() re-mutes rather than unmutes");
 }
 
-/*
- * And a start_output() unmute that LANDS then errors is best-effort re-muted, exactly as
- * apply_properties() does -- the DAC ends muted, not live.
- */
 ZTEST(es8311, test_start_output_that_lands_then_errors_is_best_effort_remuted)
 {
 	struct audio_codec_cfg cfg;
@@ -919,7 +858,7 @@ ZTEST(es8311, test_start_output_that_lands_then_errors_is_best_effort_remuted)
 	make_cfg(&cfg, AUDIO_PCM_RATE_16K, AUDIO_ROUTE_PLAYBACK);
 	zassert_ok(audio_codec_configure(codec, &cfg), "configure failed");
 
-	emul_es8311_fail_write_landed(emul, ES8311_REG_DAC_MUTE);
+	emul_es8311_fail_write_landed_value(emul, ES8311_REG_DAC_MUTE, ES8311_DAC_MUTE_OFF);
 	audio_codec_start_output(codec);
 	emul_es8311_fail_write_landed(emul, -1);
 
@@ -928,10 +867,6 @@ ZTEST(es8311, test_start_output_that_lands_then_errors_is_best_effort_remuted)
 		"a start_output() unmute that lands-then-errors must be best-effort re-muted");
 }
 
-/*
- * INPUT_VOLUME must reach the ADC digital volume register (0x17), using the same
- * linear mapping as the DAC: 0 dB is 0xBF and each dB is two codes.
- */
 ZTEST(es8311, test_set_input_volume)
 {
 	audio_property_value_t val;
@@ -953,12 +888,7 @@ ZTEST(es8311, test_set_input_volume)
 	zassert_equal(reg_get(ES8311_REG_ADC_VOLUME), 0xB3U, "-6 dB should map to 0xB3");
 }
 
-/*
- * INPUT_MUTE must use the ADC serial data port's own mute bit (0x0A bit 6), not
- * the volume: the ADC volume register bottoms out at -95.5 dB, which is quiet
- * but is not a mute, and collapsing the volume would also destroy the level the
- * caller set.
- */
+/* The ADC serial mute preserves the caller's volume setting. */
 ZTEST(es8311, test_set_input_mute)
 {
 	audio_property_value_t mute = {.mute = true};
@@ -995,11 +925,6 @@ ZTEST(es8311, test_set_input_mute)
 		      "unmuting must leave the input volume where the caller put it");
 }
 
-/*
- * A cached input mute must survive into the ADC sequence configure() emits, the
- * same way the output mute does: reconfiguring a muted input must not silently
- * open the microphone.
- */
 ZTEST(es8311, test_input_mute_survives_configure)
 {
 	struct audio_codec_cfg cfg;
@@ -1016,12 +941,43 @@ ZTEST(es8311, test_input_mute_survives_configure)
 
 	zassert_equal(reg_get(ES8311_REG_SDP_OUT), 0x0CU | ES8311_SDP_MUTE,
 		      "configure() must re-apply the cached input mute");
+
+	/* Start RX to distinguish the cached mute from the stopped-state mute. */
+	zassert_ok(audio_codec_start(codec, AUDIO_DAI_DIR_RX), "start(RX) failed");
+	zassert_equal(reg_get(ES8311_REG_SDP_OUT), 0x0CU | ES8311_SDP_MUTE,
+		      "start(RX) must leave a microphone the caller muted muted");
+
+	/* And the path still opens, so an implementation stuck at muted does not pass either. */
+	mute.mute = false;
+	zassert_ok(
+		audio_codec_set_property(codec, AUDIO_PROPERTY_INPUT_MUTE, AUDIO_CHANNEL_ALL, mute),
+		"set INPUT_MUTE(false) failed");
+	zassert_ok(audio_codec_apply_properties(codec), "apply_properties() failed");
+	zassert_equal(reg_get(ES8311_REG_SDP_OUT), 0x0CU,
+		      "clearing INPUT_MUTE must unmute a started microphone");
 }
 
-/*
- * A value set with INPUT_VOLUME before configure() must survive into the ADC
- * sequence that configure() emits, rather than being overwritten by the default.
- */
+/* A playback-only property update must not access the ADC port. */
+ZTEST(es8311, test_apply_on_a_playback_only_route_leaves_the_adc_port_alone)
+{
+	struct audio_codec_cfg cfg;
+	int n;
+
+	make_cfg(&cfg, AUDIO_PCM_RATE_16K, AUDIO_ROUTE_PLAYBACK);
+	zassert_ok(audio_codec_configure(codec, &cfg), "configure(PLAYBACK) failed");
+	audio_codec_start_output(codec);
+
+	emul_es8311_reset_log(emul);
+	zassert_ok(audio_codec_apply_properties(codec), "apply_properties failed");
+
+	n = emul_es8311_write_count(emul);
+	zassert_true(n > 0, "apply_properties() wrote nothing, so this proves nothing");
+	for (int i = 0; i < n; i++) {
+		zassert_not_equal(emul_es8311_write_at(emul, i), ES8311_REG_SDP_OUT,
+				  "apply() wrote the ADC serial port on a playback-only route");
+	}
+}
+
 ZTEST(es8311, test_input_volume_survives_configure)
 {
 	struct audio_codec_cfg cfg;
@@ -1086,27 +1042,14 @@ ZTEST(es8311, test_apply_properties_propagates_i2c_error)
 	zassert_ok(audio_codec_apply_properties(codec), "apply_properties() should recover");
 }
 
-/*
- * The concurrency test. Everything above runs on one thread, so none of it can
- * see the defect this one is here for.
- *
- * apply_properties() must hold the codec lock across its register writes, not
- * merely across the read of the cached state. If it snapshots and unlocks,
- * stop_output() can slip into the gap, cache "muted" and mute the DAC in
- * hardware, and then have that write overwritten by the value apply_properties()
- * sampled before the gap. The driver's cache would say muted while the speaker
- * stayed live, which is a speaker-safety bug rather than a tidiness one.
- *
- * The emulator parks apply_properties() inside its first register write (the DAC
- * volume at 0x32, which stop_output() never touches), still holding whatever
- * lock the driver holds. A second thread then calls stop_output(). With the lock
- * held across the writes it blocks there and wins afterwards; with the lock
- * released early it runs immediately and loses.
- */
+/* Pause apply_properties() mid-write and verify that stop_output() waits for its lock. */
 static K_THREAD_STACK_DEFINE(apply_stack, 2048);
 static K_THREAD_STACK_DEFINE(stop_stack, 2048);
 static struct k_thread apply_thread;
 static struct k_thread stop_thread;
+static k_tid_t apply_tid;
+static k_tid_t stop_tid;
+static int apply_result;
 
 static void apply_fn(void *p1, void *p2, void *p3)
 {
@@ -1114,27 +1057,10 @@ static void apply_fn(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p2);
 	ARG_UNUSED(p3);
 
-	(void)audio_codec_apply_properties(codec);
+	apply_result = audio_codec_apply_properties(codec);
 }
 
-/*
- * The stop thread announces itself on both sides of the call, so the test can assert the
- * thing it actually cares about -- that stop_output() is still BLOCKED while the apply thread
- * is parked inside its register write -- instead of inferring it from which write landed last.
- *
- * It runs at a COOPERATIVE priority and the test thread hands over to it with k_yield(), and
- * that pair is what makes the assertion sound rather than merely likely. This used to be a
- * preemptible thread and a k_msleep(50) "to let it reach the mutex", which rested on the
- * argument that the stop thread was the only runnable thread while the test thread slept.
- * True here, and still an argument rather than an oracle.
- *
- * Priority alone would not have fixed it: the ztest thread is ITSELF cooperative
- * (ZTEST_THREAD_PRIORITY defaults to -1), and a cooperative thread is not preempted by
- * anything, however high the other thread's priority. It has to give the CPU up. So the test
- * thread yields, the higher-priority coop stop thread runs, and -- being cooperative -- it
- * keeps running until it BLOCKS. The only reason the test thread gets control back at all is
- * that stop_output() blocked, and the only thing it can block on is the codec mutex.
- */
+/* The cooperative stop thread runs until it blocks after the test yields. */
 static K_SEM_DEFINE(stop_started, 0, 1);
 static K_SEM_DEFINE(stop_finished, 0, 1);
 
@@ -1149,11 +1075,31 @@ static void stop_fn(void *p1, void *p2, void *p3)
 	k_sem_give(&stop_finished);
 }
 
+static void es8311_after(void *fixture)
+{
+	int apply_ret = 0;
+	int stop_ret = 0;
+
+	ARG_UNUSED(fixture);
+
+	if (apply_tid != NULL || stop_tid != NULL) {
+		emul_es8311_release(emul);
+	}
+	if (apply_tid != NULL) {
+		apply_ret = k_thread_join(apply_tid, K_SECONDS(1));
+		apply_tid = NULL;
+	}
+	if (stop_tid != NULL) {
+		stop_ret = k_thread_join(stop_tid, K_SECONDS(1));
+		stop_tid = NULL;
+	}
+	zassert_ok(apply_ret, "the apply_properties() thread hung");
+	zassert_ok(stop_ret, "the stop_output() thread hung");
+}
+
 ZTEST(es8311, test_apply_properties_holds_the_lock_across_its_writes)
 {
 	audio_property_value_t unmute = {.mute = false};
-	k_tid_t a;
-	k_tid_t b;
 
 	/* Cache "unmuted", and leave the hardware muted so a stale write shows. */
 	zassert_ok(audio_codec_set_property(codec, AUDIO_PROPERTY_OUTPUT_MUTE, AUDIO_CHANNEL_ALL,
@@ -1163,58 +1109,38 @@ ZTEST(es8311, test_apply_properties_holds_the_lock_across_its_writes)
 
 	emul_es8311_pause_before(emul, ES8311_REG_DAC_VOLUME);
 
-	a = k_thread_create(&apply_thread, apply_stack, K_THREAD_STACK_SIZEOF(apply_stack),
-			    apply_fn, NULL, NULL, NULL, K_PRIO_PREEMPT(2), 0, K_NO_WAIT);
+	apply_result = -EINPROGRESS;
+	apply_tid = k_thread_create(&apply_thread, apply_stack, K_THREAD_STACK_SIZEOF(apply_stack),
+				    apply_fn, NULL, NULL, NULL, K_PRIO_PREEMPT(2), 0, K_NO_WAIT);
 	zassert_ok(emul_es8311_wait_paused(emul, K_SECONDS(1)),
 		   "apply_properties() never reached the DAC volume write");
 
 	k_sem_reset(&stop_started);
 	k_sem_reset(&stop_finished);
 
-	b = k_thread_create(&stop_thread, stop_stack, K_THREAD_STACK_SIZEOF(stop_stack), stop_fn,
-			    NULL, NULL, NULL, K_PRIO_COOP(1), 0, K_NO_WAIT);
+	stop_tid = k_thread_create(&stop_thread, stop_stack, K_THREAD_STACK_SIZEOF(stop_stack),
+				   stop_fn, NULL, NULL, NULL, K_PRIO_COOP(1), 0, K_NO_WAIT);
 
-	/*
-	 * Hand the CPU over. This thread is cooperative, so creating a higher-priority thread
-	 * does not preempt it -- it has to yield. The stop thread is cooperative too, so once
-	 * it starts it keeps the CPU until it BLOCKS. Therefore, when k_yield() returns here,
-	 * stop_fn() has signalled stop_started, called stop_output(), and blocked; or it ran
-	 * the whole way through, which is the bug.
-	 */
+	/* Yield so the cooperative stop thread reaches the codec lock. */
 	k_yield();
 
 	zassert_ok(k_sem_take(&stop_started, K_NO_WAIT),
 		   "the cooperative stop thread had not run after k_yield(), which it must have");
 
-	/*
-	 * THE assertion. The apply thread is parked inside its first register write, and the
-	 * stop thread has already entered stop_output(). If the lock is held across the writes,
-	 * stop_output() is blocked on it and cannot have finished. If it HAS finished, the lock
-	 * was dropped after the snapshot and the two are racing -- which is the bug.
-	 */
+	/* stop_output() must still be blocked while apply_properties() holds the transfer. */
 	zassert_not_equal(k_sem_take(&stop_finished, K_NO_WAIT), 0,
 			  "stop_output() completed while apply_properties() was parked "
 			  "mid-write: the lock is not held across the register writes");
 
-	emul_es8311_release(emul);
-	zassert_ok(k_thread_join(a, K_SECONDS(1)), "the apply_properties() thread hung");
-	zassert_ok(k_thread_join(b, K_SECONDS(1)), "the stop_output() thread hung");
+	es8311_after(NULL);
+	zassert_ok(apply_result, "apply_properties() failed");
 
 	zassert_equal(reg_get(ES8311_REG_DAC_MUTE) & 0x60U, 0x60U,
 		      "stop_output() must win: the speaker must not be left live while the "
 		      "driver's cached state says muted");
 }
 
-/*
- * configure() must quiesce the part before it moves the clock tree.
- *
- * The clock manager gates the clocks of whichever converter the new route does not
- * carry. Gating the clock of a DAC that is still powered and still unmuted does not
- * silence it: it freezes the modulator on the last sample, which is a DC step into
- * the amplifier. The mutes and the power-downs have to come BEFORE the first write
- * to the clock manager, and the register values at the end cannot show that -- only
- * the write ORDER can.
- */
+/* Check write order, not just final values, before clocks are changed. */
 ZTEST(es8311, test_configure_quiesces_before_it_moves_the_clocks)
 {
 	struct audio_codec_cfg cfg;
@@ -1244,6 +1170,8 @@ ZTEST(es8311, test_configure_quiesces_before_it_moves_the_clocks)
 			dac_pwr = i;
 		} else if (r == ES8311_REG_SYSTEM_0E && adc_pwr < 0) {
 			adc_pwr = i;
+		} else {
+			/* Only the first write to each tracked register matters. */
 		}
 	}
 
@@ -1264,33 +1192,11 @@ ZTEST(es8311, test_configure_quiesces_before_it_moves_the_clocks)
 		     "the DAC must be powered down before the clocks move "
 		     "(0x12 at %d, 0x01 at %d)",
 		     dac_pwr, clk);
-	/*
-	 * The ADC is NOT powered down in the quiesce and must not be: it drives no
-	 * speaker, so it cannot pop, and power-cycling it on every configure leaves a DC
-	 * offset that measurably raises the capture noise floor. Muting its serial port
-	 * (0x0A, asserted above) is the whole of what it needs.
-	 */
+	/* Keep ADC power on across capture reconfiguration to avoid restarting settling. */
 	ARG_UNUSED(adc_pwr);
 }
 
-/*
- * A configure() that dies part-way through must not leave the driver steering by a
- * route that no longer describes the chip.
- *
- * configure() writes a dozen registers. Break the I2C bus at each one in turn and
- * the hardware is left half reprogrammed: some clocks gated, a converter powered
- * down, an analog reference moved. If the driver still believed the OLD route at
- * that point, start_output(), stop_output() and apply_properties() would go on
- * writing to converters whose power and clocks the failed call had already changed.
- *
- * So after a failed configure() the driver must consider itself to have NO route,
- * and those three must touch nothing at all. That is the only honest state: the
- * hardware is undefined until somebody configures it again.
- *
- * The failure is walked across every transfer, not just the first. Breaking the
- * first one is the easy case, and it is the one a "fail the next transfer" hook can
- * reach; the interesting failures are in the middle of the sequence.
- */
+/* A failed configure must prevent starting the stale route, but must still allow stopping. */
 ZTEST(es8311, test_failed_configure_disarms_start_but_never_stop)
 {
 	struct audio_codec_cfg cfg;
@@ -1300,10 +1206,7 @@ ZTEST(es8311, test_failed_configure_disarms_start_but_never_stop)
 	for (int n = 0; n < 64; n++) {
 		int ret;
 
-		/*
-		 * Start from a route that carries BOTH directions, so that a driver
-		 * which kept its old route would have a DAC to go on writing to.
-		 */
+		/* Start from full duplex so retaining either stale route flag is observable. */
 		make_cfg(&cfg, AUDIO_PCM_RATE_16K, AUDIO_ROUTE_PLAYBACK_CAPTURE);
 		zassert_ok(audio_codec_configure(codec, &cfg), "setup configure must pass");
 
@@ -1320,11 +1223,6 @@ ZTEST(es8311, test_failed_configure_disarms_start_but_never_stop)
 
 		covered++;
 
-		/*
-		 * UNMUTING is gated. The failed call may already have moved the DAC's
-		 * power or its clocks, and there is no route to say otherwise, so
-		 * start_output() must not put a speaker back on the output.
-		 */
 		emul_es8311_reset_log(emul);
 		audio_codec_start_output(codec);
 		zassert_equal(emul_es8311_write_count(emul), 0,
@@ -1332,18 +1230,7 @@ ZTEST(es8311, test_failed_configure_disarms_start_but_never_stop)
 			      "failed at transfer %d (it wrote %d register(s))",
 			      n, emul_es8311_write_count(emul));
 
-		/*
-		 * MUTING is not gated, and this is the case that matters. A configure()
-		 * that died on its FIRST register write changed nothing: the old route's
-		 * DAC is still powered, still unmuted and still driving the amplifier.
-		 * The route cache has been cleared all the same. If stop_output() were
-		 * gated on that cache it would do nothing, and the caller reaching for
-		 * the off switch would find it disconnected -- a fail-open, and worse
-		 * than the stale route it was meant to prevent.
-		 *
-		 * Seed the mute register to "not muted" so the assertion needs a real
-		 * write by the driver.
-		 */
+		/* Require a mute write even when the route is invalid. */
 		reg_put(ES8311_REG_DAC_MUTE, 0x00U);
 		emul_es8311_reset_log(emul);
 		audio_codec_stop_output(codec);
@@ -1365,39 +1252,14 @@ ZTEST(es8311, test_failed_configure_disarms_start_but_never_stop)
 		     covered);
 }
 
-/*
- * THE DEFECT CLASS A CLEAN-CHIP SUITE CANNOT SEE.
- *
- * Every test above starts from an emulator whose register file is all zeros -- which is to
- * say, from a chip in exactly the state the driver would like to find it in. The driver never
- * resets the part (a reset costs seconds of analog settling on the capture path), so on real
- * hardware it inherits its whole register file from whatever ran last: a vendor bootloader,
- * ESP-ADF, an earlier firmware, or its own previous boot. The ES8311 has no reset pin, so not
- * even a warm reboot clears it.
- *
- * A suite whose inputs never vary cannot find a defect that only appears when they do. The
- * tests below vary them.
- */
+/* Test inherited register state without relying on reset defaults. */
 static void dirty_the_chip(void)
 {
-	/*
-	 * Not arbitrary. Each of these is a state the part can really be handed, and the
-	 * first three are the ones that quietly redefine a register the driver DOES write:
-	 *
-	 *   ALC on  -> the datasheet, under the ADC volume register: "When ALC is on,
-	 *              ADC_VOLUME = MAXGAIN". 0x17 stops being a volume.
-	 *   DRC on  -> the same claim under the DAC volume register. 0x32 stops being one.
-	 *   0x44 b7 -> ADC2DAC_SEL. The DAC plays the ADC instead of the caller's audio.
-	 */
+	/* ALC, DRC and ADC2DAC_SEL change the meaning of the volume and data registers. */
 	reg_put(ES8311_REG_ADC_ALC, ES8311_ALC_EN);
 	reg_put(ES8311_REG_DAC_DRC, ES8311_DRC_EN);
 	reg_put(ES8311_REG_ADC_MUX, ES8311_ADC2DAC_SEL);
-	/*
-	 * 0x09 bit 7 is SDP_IN_SEL: which half of the stereo frame the mono DAC plays. A
-	 * previous firmware that picked the right slot leaves it set, and a driver that writes
-	 * 0x09 read-modify-write, or writes only the low bits, keeps playing the right slot --
-	 * silently, on an application that puts its samples in the left one.
-	 */
+	/* Seed the opposite DAC slot so a partial SDP_IN update cannot pass. */
 	reg_put(ES8311_REG_SDP_IN, ES8311_SDP_IN_SEL_RIGHT);
 	reg_put(ES8311_REG_LOW_POWER, 0xFF); /* every low-power mode, incl. LPDAC */
 	reg_put(ES8311_REG_PWRUP_C, 0x20);   /* the power-on default, PWRUP_C = 32 */
@@ -1439,16 +1301,7 @@ ZTEST(es8311, test_playback_only_still_clears_adc2dac_sel)
 {
 	struct audio_codec_cfg cfg;
 
-	/*
-	 * 0x44 used to be written only on the capture path, on the reasonable-looking
-	 * grounds that ADCDAT_SEL is about the ADC. But bit 7 of the same register is
-	 * ADC2DAC_SEL, and that is a PLAYBACK control. So a playback-only configure() never
-	 * touched it: a chip handed over with bit 7 set played its own microphone instead of
-	 * the caller's audio, through a route that had just powered that microphone down --
-	 * silently, with configure() returning 0 and every register the driver checked
-	 * reading back exactly as intended, and with no way out on any later call unless
-	 * capture happened to be routed once.
-	 */
+	/* ADC2DAC_SEL affects playback even though it shares an ADC register. */
 	reg_put(ES8311_REG_ADC_MUX, ES8311_ADC2DAC_SEL);
 
 	make_cfg(&cfg, AUDIO_PCM_RATE_16K, AUDIO_ROUTE_PLAYBACK);
@@ -1458,11 +1311,7 @@ ZTEST(es8311, test_playback_only_still_clears_adc2dac_sel)
 		      "a playback-only route left ADC2DAC_SEL set: the speaker plays the mic");
 }
 
-/*
- * INI_REG is released once, by init(), after the identity check. configure() must not touch
- * it: the only published description of the bit is "reset registers to default except
- * itself", and writing it on every reconfigure asserts more about it than that.
- */
+/* Only init() releases INI_REG; reconfiguration must leave it unchanged. */
 ZTEST(es8311, test_configure_never_touches_the_ini_register)
 {
 	struct audio_codec_cfg cfg;
@@ -1483,24 +1332,7 @@ ZTEST(es8311, test_the_driver_never_resets_the_register_file)
 	struct audio_codec_cfg cfg;
 	int writes;
 
-	/*
-	 * The one thing that must NOT come back.
-	 *
-	 * Both reference drivers open with 0x00 = 0x1F, and this driver deliberately does
-	 * not: measured on hardware, the capture noise floor is then exactly zero for about
-	 * six seconds, at every sample rate. (Why it costs six seconds is measured and not
-	 * explained. A cold power-on, which charges the same analog reference capacitors
-	 * from zero, is alive at the earliest moment it can be sampled -- so "the capacitors
-	 * are recharging" is refuted, and the reset puts the part somewhere a cold start
-	 * never goes.) Deviating from every reference implementation is exactly the kind of
-	 * thing a future contributor helpfully undoes, and the part recovers a few seconds
-	 * later, so the cost is invisible to any test that is not looking for it.
-	 *
-	 * This looks at what the driver WROTE. It deliberately does not look for a wiped
-	 * register file: RST_DIG is "reset digital except control port block", so no value
-	 * of 0x00 resets the register file on the real part, and an emulator that pretended
-	 * otherwise would be testing a chip that does not exist.
-	 */
+	/* Inspect writes directly; the emulator does not treat RST_DIG as a register-file reset. */
 	emul_es8311_reset_log(emul);
 
 	make_cfg(&cfg, AUDIO_PCM_RATE_16K, AUDIO_ROUTE_PLAYBACK_CAPTURE);
@@ -1526,19 +1358,7 @@ ZTEST(es8311, test_the_driver_never_resets_the_register_file)
 		      "0x00 must be left at CSM_ON with no reset bit set");
 }
 
-/*
- * THE FIXTURE HAS TO RESET BOTH SIDES, AND IT USED TO RESET ONE.
- *
- * emul_es8311_reset() puts the emulated CHIP back to a clean register file, but it cannot touch the
- * DRIVER: dac_volume_code, adc_volume_code, output_mute, adc_mute and output_stopped live in struct
- * es8311_data and persist across tests, so a test that left the output muted (or, since the split,
- * STOPPED) would hand that to every test after it. This fixture resets the four properties through
- * the PUBLIC API and re-starts the output with start_output() after the configure(), so every test
- * downstream sees the same configured, unmuted codec -- without reaching into driver private state.
- *
- * The precondition is ASSERTED, not attempted: a setup that silently fails would run against
- * whatever it inherited, and some inherited states make the next test pass for the wrong reason.
- */
+/* Reset emulator registers and restore driver properties through the public API. */
 static void es8311_before(void *fixture)
 {
 	static const struct {
@@ -1568,80 +1388,36 @@ static void es8311_before(void *fixture)
 		   "test precondition failed: configure() did not succeed, so whatever this "
 		   "test goes on to check, it is not checking it against a configured codec");
 
-	/* Clear a stopped lifecycle left by a prior test: start_output() sets output_stopped
-	 * false through the public API, restoring the started, unmuted state the fixture always
-	 * handed downstream tests.
-	 */
 	audio_codec_start_output(codec);
 }
 
-/*
- * init() HAS TO PUT BOTH HALVES OF THE PART SOMEWHERE SAFE, OR NOT SAY THAT IT DOES.
- *
- * Muting SDP_OUT silences the DIGITAL output and does nothing whatever to the analog front
- * end. A part that was capturing when the reboot hit still has its PGA powered and MIC1
- * wired into it.
- */
+/* Muting serial output alone does not power down the microphone front end. */
 ZTEST(es8311, test_init_quiesces_the_microphone_not_just_the_speaker)
 {
-	uint8_t reg = 0U;
+	const struct init_probe *probe = check_init(INIT_WARM, 0);
 	struct audio_codec_cfg cfg_warm;
+	uint8_t reg;
 
-	/*
-	 * A warm reboot out of a capture route.
-	 *
-	 * The SoC resets and its I2S peripheral stops the bit clock; the codec does not
-	 * reset, because it has no reset pin. So the part comes up with its PGA powered and
-	 * MIC1 still selected into it, at whatever gain the last firmware chose. Muting the
-	 * serial output silences the digital path and leaves all of that running.
-	 *
-	 * init() has to put BOTH halves of the part somewhere safe, or it should not claim
-	 * to put the part somewhere safe.
-	 */
-	zassert_false(device_is_ready(codec_warm), "the deferred instance must not be up yet");
+	zassert_equal(probe->regs[ES8311_REG_DAC_MUTE], ES8311_DAC_MUTE_ON,
+		      "Init left the DAC unmuted");
+	zassert_equal(probe->regs[ES8311_REG_SYSTEM_12], 0x02U, "Init left the DAC powered");
+	zassert_equal(probe->regs[ES8311_REG_SYSTEM_0E], 0x62U, "Init left the ADC powered");
+	zassert_equal(probe->regs[ES8311_REG_ADC_PGA], ES8311_ADC_MIC_OFF,
+		      "Init left MIC1 connected");
 
-	zassert_ok(i2c_reg_write_byte_dt(&es_warm, ES8311_REG_SYSTEM_0E, 0x02U),
-		   "seed: PGA and modulator powered");
-	zassert_ok(i2c_reg_write_byte_dt(&es_warm, ES8311_REG_ADC_PGA, 0x1AU),
-		   "seed: MIC1 selected, PGA at its 30 dB maximum");
-
-	zassert_ok(device_init(codec_warm), "init failed");
-	zassert_true(device_is_ready(codec_warm), "device must be ready");
-
-	zassert_ok(i2c_reg_read_byte_dt(&es_warm, ES8311_REG_SYSTEM_0E, &reg), "read failed");
-	zassert_equal(reg, 0x62U,
-		      "init() left the ADC powered: a part that was capturing when the reboot "
-		      "hit still has a live PGA on a live microphone");
-
-	zassert_ok(i2c_reg_read_byte_dt(&es_warm, ES8311_REG_ADC_PGA, &reg), "read failed");
-	zassert_equal(reg, ES8311_ADC_MIC_OFF, "init() left MIC1 selected into the PGA");
-
-	/*
-	 * And fresh from init() the output is STOPPED: a configure() with no start_output() leaves
-	 * the DAC muted. output_stopped defaults true and configure() is not start_output(). This
-	 * is a device the fixture's start_output() has never touched, so it pins the init DEFAULT
-	 * itself, not just the stop_output() path.
-	 */
-	zassert_ok(i2c_reg_write_byte_dt(&es_warm, ES8311_REG_DAC_MUTE, ES8311_DAC_MUTE_OFF),
-		   "seed the DAC unmuted so only a real mute can silence it");
+	/* Configure must leave the output muted on a device untouched by the runtime fixture. */
+	zassert_ok(i2c_reg_write_byte_dt(&es_warm, ES8311_REG_DAC_MUTE, ES8311_DAC_MUTE_OFF));
 	make_cfg(&cfg_warm, AUDIO_PCM_RATE_16K, AUDIO_ROUTE_PLAYBACK);
-	zassert_ok(audio_codec_configure(codec_warm, &cfg_warm), "configure(codec_warm) failed");
-	zassert_ok(i2c_reg_read_byte_dt(&es_warm, ES8311_REG_DAC_MUTE, &reg), "read failed");
-	zassert_equal(reg & 0x60U, 0x60U,
-		      "fresh from init(), configure() must leave the DAC muted: output_stopped "
-		      "defaults true and configure() is not start_output()");
+	zassert_ok(audio_codec_configure(codec_warm, &cfg_warm));
+	zassert_ok(i2c_reg_read_byte_dt(&es_warm, ES8311_REG_DAC_MUTE, &reg));
+	zassert_equal(reg & ES8311_DAC_MUTE_ON, ES8311_DAC_MUTE_ON);
 }
 
 ZTEST(es8311, test_configure_rejects_a_gated_bit_clock)
 {
 	struct audio_codec_cfg cfg;
 
-	/*
-	 * A controller that gates BCLK when the TX queue is idle stops the serial port at a
-	 * moment the driver is never told about, and in the BCLK-derived mode it stops the
-	 * codec's entire clock tree, freezing the DAC modulator on its last sample: a DC
-	 * level on the amplifier, re-created on every underrun. Refused in both modes.
-	 */
+	/* BCLK gating can remove the codec clock before the caller mutes it. */
 	make_cfg_16k_16bit(&cfg);
 	cfg.dai_cfg.i2s.options |= I2S_OPT_BIT_CLK_GATED;
 
@@ -1654,18 +1430,7 @@ ZTEST(es8311, test_configure_rejects_a_gated_bit_clock)
 	zassert_ok(audio_codec_configure(codec, &cfg), "a continuous bit clock must be accepted");
 }
 
-/*
- * THE OFF SWITCH HAS TO WORK ON A BUS THAT IS ONLY HALF WORKING.
- *
- * A read on this bus is a write-then-read with a repeated start. A controller, a device, or
- * a bit of noise can break that while a plain two-byte register write still gets through.
- *
- * A driver that mutes with a read-modify-write cannot survive it. i2c_reg_update_byte_dt()
- * reads first and returns on a failed read WITHOUT attempting the write, so the DAC stays
- * exactly as loud as it was and the caller is handed an error for an operation that was
- * never made. That is the wrong failure mode for the one call whose entire job is to make
- * the speaker stop.
- */
+/* A failed register read must not prevent a direct mute write. */
 ZTEST(es8311, test_stop_output_mutes_even_when_every_read_fails)
 {
 	struct audio_codec_cfg cfg;
@@ -1688,10 +1453,6 @@ ZTEST(es8311, test_stop_output_mutes_even_when_every_read_fails)
 		      "speaker is still playing.");
 }
 
-/*
- * The same for the microphone. apply_properties() mutes the ADC at its serial port, and it
- * must not depend on being able to read that port back first either.
- */
 ZTEST(es8311, test_input_mute_survives_a_bus_that_cannot_be_read)
 {
 	struct audio_codec_cfg cfg;
@@ -1723,14 +1484,6 @@ ZTEST(es8311, test_input_mute_survives_a_bus_that_cannot_be_read)
 		      "format. A read-modify-write would have given up when the read failed.");
 }
 
-/*
- * The I2S_OPT_*_CLK role flags are ENDPOINT-RELATIVE (see the clock-role comment in configure()):
- * the codec-local role for this part is always TARGET on both clocks, because it never drives BCLK
- * or LRCK. samples/drivers/i2s/i2s_codec passes exactly TARGET|TARGET to audio_codec_configure()
- * when the SoC supplies the clock; CONTROLLER on either clock would ask this codec to drive a clock
- * it cannot, leaving the link driven by nobody while configure() returned 0. wm8904 reads the same
- * flag the same way. These four cases pin that contract.
- */
 ZTEST(es8311, test_codec_clock_target_is_accepted)
 {
 	struct audio_codec_cfg cfg;
@@ -1772,74 +1525,21 @@ ZTEST(es8311, test_mixed_bit_controller_frame_target_is_rejected)
 		      "a bit-clock CONTROLLER role still asks this codec to drive BCLK");
 }
 
-/*
- * A SAFETY QUIESCE THAT GIVES UP ON ITS FIRST FAILURE IS NOT A SAFETY QUIESCE.
- *
- * init() exists because a warm reboot does not reach this codec: it can come up with a
- * powered, unmuted DAC sitting on the amplifier and a live PGA on a live microphone. Every
- * write it makes is there to end one of those.
- *
- * So a single transient error on the FIRST of them must not skip the rest. Fail-fast here
- * would abandon the DAC mute, the DAC power-down, the ADC power-down and the microphone
- * disconnect -- and it would do it precisely when the bus is already misbehaving, which is
- * the worst possible moment to walk away from a live speaker.
- */
+/* An init error must not abandon the remaining quiesce writes. */
 ZTEST(es8311, test_init_finishes_quiescing_even_when_a_safety_write_fails)
 {
-	uint8_t reg = 0U;
+	const struct init_probe *probe = check_init(INIT_QUIESCE_FAILURE, -EIO);
 
-	zassert_false(device_is_ready(codec_quiesce), "the deferred instance must not be up yet");
-
-	/* The part comes up as a previous firmware left it: playing, and listening. */
-	zassert_ok(i2c_reg_write_byte_dt(&es_quiesce, ES8311_REG_DAC_MUTE, ES8311_DAC_MUTE_OFF),
-		   "seed failed");
-	zassert_ok(i2c_reg_write_byte_dt(&es_quiesce, ES8311_REG_SYSTEM_12, 0x00U), "seed failed");
-	zassert_ok(i2c_reg_write_byte_dt(&es_quiesce, ES8311_REG_SYSTEM_0E, 0x02U), "seed failed");
-	zassert_ok(i2c_reg_write_byte_dt(&es_quiesce, ES8311_REG_ADC_PGA, 0x1AU), "seed failed");
-
-	/*
-	 * And one of its safety writes will fail: the DAC serial-port mute, which the quiesce now
-	 * emits THIRD (after the DAC mute and the microphone port -- the priority order the
-	 * dedicated test_quiesce_mutes_the_speaker_first pins). This test is about continuation,
-	 * not order: a failure part-way through must not abandon the writes after it.
-	 */
-	emul_es8311_fail_write_to(emul_quiesce, ES8311_REG_SDP_IN);
-
-	zassert_not_equal(device_init(codec_quiesce), 0,
-			  "init() must still report the failure it hit");
-
-	emul_es8311_fail_write_to(emul_quiesce, -1);
-
-	/*
-	 * And every safety write AFTER the one that failed must have been attempted anyway.
-	 * This is the whole point: the speaker is quiet and the microphone is disconnected,
-	 * even though the bus hiccuped on the way there.
-	 */
-	zassert_ok(i2c_reg_read_byte_dt(&es_quiesce, ES8311_REG_DAC_MUTE, &reg), "read failed");
-	zassert_equal(reg, ES8311_DAC_MUTE_ON,
-		      "the DAC was left UNMUTED: init() gave up after the serial-port write "
-		      "failed and never attempted the mute");
-
-	zassert_ok(i2c_reg_read_byte_dt(&es_quiesce, ES8311_REG_SYSTEM_12, &reg), "read failed");
-	zassert_equal(reg, 0x02U, "the DAC was left POWERED");
-
-	zassert_ok(i2c_reg_read_byte_dt(&es_quiesce, ES8311_REG_SYSTEM_0E, &reg), "read failed");
-	zassert_equal(reg, 0x62U, "the ADC was left POWERED, on a live microphone");
-
-	zassert_ok(i2c_reg_read_byte_dt(&es_quiesce, ES8311_REG_ADC_PGA, &reg), "read failed");
-	zassert_equal(reg, ES8311_ADC_MIC_OFF, "MIC1 was left connected to the PGA");
+	zassert_equal(probe->regs[ES8311_REG_DAC_MUTE], ES8311_DAC_MUTE_ON,
+		      "Init left the DAC unmuted");
+	zassert_equal(probe->regs[ES8311_REG_SYSTEM_12], 0x02U, "Init left the DAC powered");
+	zassert_equal(probe->regs[ES8311_REG_SYSTEM_0E], 0x62U, "Init left the ADC powered");
+	zassert_equal(probe->regs[ES8311_REG_ADC_PGA], ES8311_ADC_MIC_OFF,
+		      "Init left MIC1 connected");
 }
 
-/*
- * NOTHING THAT CAN FAIL MAY HAPPEN AFTER THE MICROPHONE IS OPENED.
- *
- * configure() leaves the DAC muted -- start_output() unmutes the speaker -- so the only converter
- * a configure() opens is the microphone. Its serial port must be the LAST write, and 0x44
- * (ADC2DAC_SEL, which wires the ADC into the DAC) must be normalised before it, or a chip handed
- * over with that bit set would route its microphone into the path in the window. Register values
- * at the end cannot show ordering; only the write ORDER can.
- */
-ZTEST(es8311, test_configure_opens_the_microphone_last_of_all)
+/* Configure the ADC-to-DAC mux before the final, muted capture-port write. */
+ZTEST(es8311, test_configure_writes_muted_capture_port_last)
 {
 	struct audio_codec_cfg cfg;
 	int n;
@@ -1886,33 +1586,8 @@ ZTEST(es8311, test_configure_opens_the_microphone_last_of_all)
 		mux, n - 1);
 }
 
-/*
- * A FAILED configure() LEAVES THE CODEC SILENT, NOT MERELY UNDESCRIBED.
- *
- * configure() clears its route cache before it touches the chip, because a half-reprogrammed
- * part is not described by the old route any more. Necessary -- and, on its own, a fail-OPEN.
- * It makes the driver FORGET a converter, not STOP one.
- *
- * Take a live capture route and a configure() whose first write fails. The hardware is
- * untouched: the ADC is powered, the PGA is live, MIC1 is still wired into it. The route
- * cache now says there is no capture, so apply_properties() will not go near the ADC.
- * stop_output() only mutes the DAC. The API does have audio_codec_stop(dev, AUDIO_DAI_DIR_RX),
- * but the .stop op behind it is optional and this driver does not implement it yet, so it
- * returns -ENOSYS. The microphone is left running, with nothing able to switch it off.
- *
- * So this walks the failure across every transfer and checks the HARDWARE, before calling
- * anything else. That distinction is the whole test: the neighbouring
- * test_failed_configure_disarms_start_but_never_stop asks whether the CALLER can recover the
- * part afterwards, and answers yes -- for the speaker. This asks what configure() itself left
- * behind, which for the microphone is the only question there is.
- */
-/*
- * The walk is bounded so that a driver change which stops failing can never spin here. The
- * bound is not the oracle, though: if configure() ever grows past it, the loop would end
- * quietly having covered only a prefix, and a test called "every transfer" would go on saying
- * so. So the walk must be seen to run PAST the end of the sequence -- that is what
- * reached_the_end is for.
- */
+/* Inspect cleanup immediately after each injected configure failure. */
+/* Require a successful call beyond the last injected failure to prove complete coverage. */
 #define FAULT_WALK_BOUND 64
 
 static void walk_every_failure_into(audio_route_t target, const char *name)
@@ -1924,10 +1599,7 @@ static void walk_every_failure_into(audio_route_t target, const char *name)
 	for (int n = 0; n < FAULT_WALK_BOUND; n++) {
 		int ret;
 
-		/* Come from a live full-duplex route: a playing speaker and an open mic.
-		 * configure() leaves the DAC muted, so start_output() is what makes the speaker
-		 * live.
-		 */
+		/* Start both directions before injecting a reconfiguration failure. */
 		make_cfg(&cfg, AUDIO_PCM_RATE_16K, AUDIO_ROUTE_PLAYBACK_CAPTURE);
 		zassert_ok(audio_codec_configure(codec, &cfg), "setup configure must pass");
 		audio_codec_start_output(codec);
@@ -1950,9 +1622,6 @@ static void walk_every_failure_into(audio_route_t target, const char *name)
 
 		covered++;
 
-		/*
-		 * NO OTHER DRIVER CALL HAPPENS BEFORE THESE. The part must already be safe.
-		 */
 		zassert_equal(reg_get(ES8311_REG_DAC_MUTE), ES8311_DAC_MUTE_ON,
 			      "-> %s: configure() failed at transfer %d and left the DAC UNMUTED",
 			      name, n);
@@ -1976,10 +1645,8 @@ static void walk_every_failure_into(audio_route_t target, const char *name)
 	}
 
 	zassert_true(reached_the_end,
-		     "-> %s: the walk hit its bound of %d transfers without ever getting past the "
-		     "end of the sequence. It covered a PREFIX, not every transfer, and a test "
-		     "that says otherwise is lying. Raise FAULT_WALK_BOUND.",
-		     name, FAULT_WALK_BOUND);
+		     "%s: fault walk ended before the sequence completed; increase bound %d", name,
+		     FAULT_WALK_BOUND);
 
 	zassert_true(covered > 1,
 		     "-> %s: the fault injection must have reached more than the first transfer "
@@ -1989,29 +1656,13 @@ static void walk_every_failure_into(audio_route_t target, const char *name)
 
 ZTEST(es8311, test_a_failed_configure_leaves_the_codec_silent)
 {
-	/*
-	 * Every target route, not just one. Each programs a different branch (the DAC
-	 * power-up, output mode, volume and EQ only exist on the playback path), so each has a
-	 * different number of transfers to break and a different commit block at the end.
-	 */
+
 	walk_every_failure_into(AUDIO_ROUTE_CAPTURE, "CAPTURE");
 	walk_every_failure_into(AUDIO_ROUTE_PLAYBACK, "PLAYBACK");
 	walk_every_failure_into(AUDIO_ROUTE_PLAYBACK_CAPTURE, "PLAYBACK_CAPTURE");
 }
 
-/*
- * A MUTE MUST NOT BE CANCELLED BY A VOLUME.
- *
- * `set_property(OUTPUT_MUTE, true)` + `apply_properties()` is the API's way of silencing the
- * speaker -- the other one, next to stop_output(). It used to run DAC volume first and bail
- * out on its error, so a failed write to the DAC VOLUME register, which is not a safety
- * register and has nothing to do with the request, threw the mute away. The caller asked for
- * silence, got an error back, and the speaker went on playing.
- *
- * The fault is injected BY REGISTER, not by transfer index: "break the write to the DAC
- * volume" keeps meaning that when the order of the sequence changes, and "break transfer 3"
- * does not.
- */
+/* Fail by register so adding earlier transfers cannot move the intended fault. */
 ZTEST(es8311, test_output_mute_survives_a_failed_volume_write)
 {
 	audio_property_value_t mute = {.mute = true};
@@ -2058,12 +1709,7 @@ ZTEST(es8311, test_input_mute_survives_a_failed_volume_write)
 		      "was never attempted");
 }
 
-/*
- * And the converse, which is the same rule read the other way round: an UNMUTE may not
- * outrun a failed volume write. Unmuting into a volume register whose write just failed is
- * unmuting into an unknown level -- on the DAC side, a speaker at whatever gain the last
- * firmware chose.
- */
+/* A failed volume write must prevent unmuting with an unknown level. */
 ZTEST(es8311, test_output_unmute_does_not_outrun_a_failed_volume_write)
 {
 	audio_property_value_t unmute = {.mute = false};
@@ -2090,11 +1736,6 @@ ZTEST(es8311, test_output_unmute_does_not_outrun_a_failed_volume_write)
 		      "at never landed");
 }
 
-/*
- * A failure in one direction must not suppress the safety mute in the other. The playback
- * block used to come first and `goto end` on its error, so a DAC volume glitch left the
- * MICROPHONE open -- two directions, one shared exit, and the caller had asked for both.
- */
 ZTEST(es8311, test_a_failure_on_one_direction_still_mutes_the_other)
 {
 	audio_property_value_t mute = {.mute = true};
@@ -2121,15 +1762,6 @@ ZTEST(es8311, test_a_failure_on_one_direction_still_mutes_the_other)
 		      "safety writes, and one of them cancelled the other.");
 }
 
-/*
- * A FAILED MUTE IN ONE DIRECTION MUST NOT LET THE OTHER DIRECTION BE TURNED UP.
- *
- * The cross-direction version of "a failed mute must not be followed by more gain". The caller
- * mutes the microphone and, in the same batch, raises the speaker. The microphone mute fails.
- * The speaker's volume write must NOT happen -- a failed safety write anywhere stops every
- * gain write in the call, not just the one in its own direction. Otherwise a failed mic mute
- * comes out the far side as a louder speaker, which is precisely "a failure made it worse".
- */
 ZTEST(es8311, test_a_failed_input_mute_does_not_turn_the_speaker_up)
 {
 	audio_property_value_t mute = {.mute = true};
@@ -2187,53 +1819,15 @@ ZTEST(es8311, test_a_failed_output_mute_does_not_turn_the_microphone_up)
 		      reg_get(ES8311_REG_ADC_VOLUME));
 }
 
-/*
- * IDENTITY FIRST, AND IT IS A DECISION.
- *
- * A part that cannot be READ cannot be identified, and this driver then writes nothing to
- * it -- not the register-file release, not the quiesce. On a bus whose reads fail while its
- * writes still land (the failure this suite models elsewhere, and the reason stop_output()
- * does not read before it writes) that means a warm reboot out of playback leaves a DAC this
- * driver could have muted and did not.
- *
- * The alternative is writing six registers, chosen for their effect on an ES8311, into
- * whatever is really at an address the devicetree only CLAIMS is an ES8311. Doing nothing to
- * a device you cannot identify is the smaller failure, and this test pins that choice so it
- * cannot be quietly reversed by a future refactor.
- */
+/* Unreadable identity must prevent all writes, even when writes themselves would succeed. */
 ZTEST(es8311, test_init_writes_nothing_to_a_part_it_cannot_identify)
 {
-	zassert_false(device_is_ready(codec_mute), "the deferred instance must not be up yet");
+	const struct init_probe *probe = check_init(INIT_READ_FAILURE, -EIO);
 
-	/* Reads die. Writes would still land -- and must not be attempted. */
-	emul_es8311_fail_reads(emul_mute, true);
-
-	zassert_true(device_init(codec_mute) < 0,
-		     "init() must refuse a part whose identity cannot be read");
-
-	emul_es8311_fail_reads(emul_mute, false);
-
-	zassert_equal(emul_es8311_write_count(emul_mute), 0,
-		      "init() wrote %d register(s) to a device it could not identify. The "
-		      "devicetree says it is an ES8311; it did not answer. Those writes were "
-		      "chosen for their effect on an ES8311.",
-		      emul_es8311_write_count(emul_mute));
-	zassert_false(device_is_ready(codec_mute), "it must not be left ready");
+	zassert_equal(probe->writes, 0, "Init wrote registers after an identity read failure");
 }
 
-/*
- * A FAILURE MAY LEAVE THINGS UNCHANGED. IT MAY NOT MAKE THEM WORSE.
- *
- * These three are the second-order version of the fail-open above, and they were introduced BY
- * the fix for it: putting the mutes first stopped a volume failure from cancelling a mute, and
- * left two ways for a FAILED mute to be followed by something that makes the danger bigger.
- */
-
-/*
- * A volume register is a GAIN. If the mute write failed, the path is still live -- and writing
- * the cached volume to it can turn it UP. Ask for +32 dB and a mute in one call, lose the mute
- * write, and the speaker you asked to silence ends up at full scale.
- */
+/* A failed mute must not be followed by a volume increase. */
 ZTEST(es8311, test_a_failed_output_mute_does_not_turn_the_speaker_up)
 {
 	audio_property_value_t mute = {.mute = true};
@@ -2295,14 +1889,6 @@ ZTEST(es8311, test_a_failed_input_mute_does_not_turn_the_microphone_up)
 		      reg_get(ES8311_REG_ADC_VOLUME));
 }
 
-/*
- * And a failure in one direction must not be followed by OPENING the other.
- *
- * Lose the microphone's mute, carry out the speaker's unmute, and the call has left the
- * microphone open AND put a speaker live next to it -- on this board they are centimetres
- * apart -- while returning an error that says none of it can be trusted. Failing to make one
- * thing safe is not a licence to make another thing loud.
- */
 ZTEST(es8311, test_a_failed_mute_blocks_the_unmute_in_the_other_direction)
 {
 	audio_property_value_t mute = {.mute = true};
@@ -2330,21 +1916,7 @@ ZTEST(es8311, test_a_failed_mute_blocks_the_unmute_in_the_other_direction)
 		      "and a live speaker, from a call that returned an error");
 }
 
-/*
- * A FAILED UNMUTE MUST STOP THE NEXT UNMUTE -- AND THE GATE MUST BE LIVE, NOT A SNAPSHOT.
- *
- * apply_properties() does the microphone unmute before the speaker unmute, and the speaker
- * unmute is gated on nothing above it having failed. The bug this catches is subtle: an
- * earlier version took ONE snapshot of "is everything still clean" before phase 3 and reused
- * it for both unmutes. So a microphone unmute that FAILED still left the snapshot reading
- * "clean", and the speaker was opened anyway -- a live speaker next to a microphone whose
- * unmute just errored, from a call that returned failure. The gate has to be re-read at each
- * unmute, which is what makes the FIRST unmute's failure disarm the SECOND.
- *
- * The neighbour test above covers a PHASE-1 (requested-mute) failure blocking an unmute. This
- * is the one that covers the first unmute in PHASE 3 failing and taking the second down with
- * it.
- */
+/* A failed RX unmute must block the subsequent TX unmute. */
 ZTEST(es8311, test_a_failed_unmute_stops_the_next_unmute)
 {
 	struct audio_codec_cfg cfg;
@@ -2353,16 +1925,13 @@ ZTEST(es8311, test_a_failed_unmute_stops_the_next_unmute)
 	make_cfg(&cfg, AUDIO_PCM_RATE_16K, AUDIO_ROUTE_PLAYBACK_CAPTURE);
 	zassert_ok(audio_codec_configure(codec, &cfg), "configure failed");
 
+	/* Start both directions so the fault reaches an unmute, not a stopped-state mute. */
+	zassert_ok(audio_codec_start(codec, AUDIO_DAI_DIR_TXRX), "start(TXRX) failed");
+
 	/* Force the hardware muted in both directions, so an unmute would be visible. */
 	reg_put(ES8311_REG_DAC_MUTE, ES8311_DAC_MUTE_ON);
 	reg_put(ES8311_REG_SDP_OUT, ES8311_SDP_I2S_16BIT | ES8311_SDP_MUTE);
 
-	/*
-	 * The FIRST unmute apply_properties() performs is the microphone's (SDP_OUT). Break it.
-	 * The speaker unmute (DAC_MUTE, 0x31) is a different register and would succeed if it
-	 * were reached -- so if the DAC ends up unmuted, the first unmute's failure did NOT stop
-	 * the second, which is the bug.
-	 */
 	emul_es8311_fail_write_to(emul, ES8311_REG_SDP_OUT);
 	zassert_true(audio_codec_apply_properties(codec) < 0,
 		     "apply must report the failed microphone unmute");
@@ -2373,55 +1942,19 @@ ZTEST(es8311, test_a_failed_unmute_stops_the_next_unmute)
 		      "clean-enough gate was a stale snapshot, not a live re-check");
 }
 
-/*
- * HOUSEKEEPING DOES NOT GET A VETO OVER SAFETY.
- *
- * init() releases INI_REG before it quiesces, but a failure of that write must NOT abandon the
- * quiesce. The two are separate obligations: whatever state the register file is in, the DAC
- * mute, the power-downs and the microphone disconnect are still worth attempting, and skipping
- * them because a housekeeping write failed is a fail-open.
- */
+/* Attempt quiescing even when releasing INI_REG fails. */
 ZTEST(es8311, test_init_quiesces_even_when_the_register_file_write_fails)
 {
-	uint8_t reg = 0U;
+	const struct init_probe *probe = check_init(INIT_RELEASE_FAILURE, -EIO);
 
-	zassert_false(device_is_ready(codec_ini), "the deferred instance must not be up yet");
-
-	/* A warm reboot: the part comes up playing, and listening. */
-	zassert_ok(i2c_reg_write_byte_dt(&es_ini, ES8311_REG_DAC_MUTE, ES8311_DAC_MUTE_OFF),
-		   "seed failed");
-	zassert_ok(i2c_reg_write_byte_dt(&es_ini, ES8311_REG_SYSTEM_12, 0x00U), "seed failed");
-	zassert_ok(i2c_reg_write_byte_dt(&es_ini, ES8311_REG_SYSTEM_0E, 0x02U), "seed failed");
-	zassert_ok(i2c_reg_write_byte_dt(&es_ini, ES8311_REG_ADC_PGA, 0x1AU), "seed failed");
-
-	/* The chip id still reads fine. Only the 0xFA write dies. */
-	emul_es8311_fail_write_to(emul_ini, ES8311_REG_INI);
-
-	zassert_true(device_init(codec_ini) < 0, "init() must still report the failure it hit");
-
-	emul_es8311_fail_write_to(emul_ini, -1);
-
-	zassert_ok(i2c_reg_read_byte_dt(&es_ini, ES8311_REG_DAC_MUTE, &reg), "read failed");
-	zassert_equal(reg, ES8311_DAC_MUTE_ON,
-		      "the DAC was left UNMUTED: a failed housekeeping write to 0xFA threw away "
-		      "the whole safety quiesce, on a part whose INI_REG was already known clear");
-
-	zassert_ok(i2c_reg_read_byte_dt(&es_ini, ES8311_REG_SYSTEM_12, &reg), "read failed");
-	zassert_equal(reg, 0x02U, "the DAC was left POWERED");
-
-	zassert_ok(i2c_reg_read_byte_dt(&es_ini, ES8311_REG_SYSTEM_0E, &reg), "read failed");
-	zassert_equal(reg, 0x62U, "the ADC was left POWERED, on a live microphone");
-
-	zassert_ok(i2c_reg_read_byte_dt(&es_ini, ES8311_REG_ADC_PGA, &reg), "read failed");
-	zassert_equal(reg, ES8311_ADC_MIC_OFF, "MIC1 was left connected to the PGA");
+	zassert_equal(probe->regs[ES8311_REG_DAC_MUTE], ES8311_DAC_MUTE_ON,
+		      "Init left the DAC unmuted");
+	zassert_equal(probe->regs[ES8311_REG_SYSTEM_12], 0x02U, "Init left the DAC powered");
+	zassert_equal(probe->regs[ES8311_REG_SYSTEM_0E], 0x62U, "Init left the ADC powered");
+	zassert_equal(probe->regs[ES8311_REG_ADC_PGA], ES8311_ADC_MIC_OFF,
+		      "Init left MIC1 connected");
 }
 
-/*
- * THE LIFECYCLE SPLIT, from the mute's side: a pending OUTPUT_MUTE must survive a start/stop
- * cycle. Before output_mute and output_stopped were separated, start_output() cleared the mute
- * and stop_output() forged one, so "mute, then start" came out unmuted and the caller's request
- * was silently dropped. This is the test that would have caught that.
- */
 ZTEST(es8311, test_pending_output_mute_survives_start_stop)
 {
 	audio_property_value_t mute = {.mute = true};
@@ -2430,10 +1963,6 @@ ZTEST(es8311, test_pending_output_mute_survives_start_stop)
 					    mute),
 		   "set OUTPUT_MUTE(true) failed");
 
-	/*
-	 * stop_output() mutes the hardware; start_output() would normally unmute -- but it must
-	 * respect the pending OUTPUT_MUTE and leave the speaker muted.
-	 */
 	audio_codec_stop_output(codec);
 	audio_codec_start_output(codec);
 	zassert_equal(
@@ -2448,13 +1977,7 @@ ZTEST(es8311, test_pending_output_mute_survives_start_stop)
 		      "apply_properties() did not mute: output_mute was lost across start/stop");
 }
 
-/*
- * The lifecycle split, from the FAILURE side. stop_output() returns void, so a caller cannot see
- * a mute write that glitched on the bus. The invariant "a stopped DAC is a muted DAC" is then
- * enforced by apply_properties(), which re-asserts the mute whenever the output is stopped -- so a
- * stop-then-apply heals the glitch. The old folded-flag model got this for free (stop_output()
- * forged a property mute); the split has to make it explicit, and this pins that it does.
- */
+/* apply_properties() must retry the mute after a failed stop. */
 ZTEST(es8311, test_apply_re_mutes_a_stopped_output_whose_stop_glitched)
 {
 	/* Output running, DAC live. */
@@ -2477,13 +2000,8 @@ ZTEST(es8311, test_apply_re_mutes_a_stopped_output_whose_stop_glitched)
 		      "glitched: a stopped DAC is a muted DAC");
 }
 
-/*
- * THE ROUTE-AWARE COMMIT, from the capture-only side. A playback route's last write is the DAC
- * mute (the speaker); a capture-only route has no speaker to open, so its last write is the
- * MICROPHONE port, with nothing that can fail after it. The earlier fixed
- * SDP_IN -> SDP_OUT -> DAC_MUTE order wrote a redundant DAC mute AFTER the microphone was open.
- */
-ZTEST(es8311, test_capture_only_commit_opens_the_microphone_last)
+/* Keep capture muted and make its serial-port write the final configure write. */
+ZTEST(es8311, test_capture_only_configure_keeps_microphone_muted)
 {
 	struct audio_codec_cfg cfg;
 	int n;
@@ -2496,7 +2014,7 @@ ZTEST(es8311, test_capture_only_commit_opens_the_microphone_last)
 	n = emul_es8311_write_count(emul);
 	zassert_true(n >= 2, "capture configure emitted only %d writes", n);
 
-	/* The LAST write is the microphone port, left MUTED, and NOTHING failable follows it. */
+	/* No writes follow the muted capture-port write. */
 	zassert_equal(
 		emul_es8311_write_at(emul, n - 1), ES8311_REG_SDP_OUT,
 		"the last write of a capture-only configure must be the ADC serial port (0x0A), "
@@ -2505,38 +2023,20 @@ ZTEST(es8311, test_capture_only_commit_opens_the_microphone_last)
 	zassert_equal(emul_es8311_wval_at(emul, n - 1) & ES8311_SDP_MUTE, ES8311_SDP_MUTE,
 		      "that last write must leave the microphone MUTED");
 
-	/* The DAC mute is held ON and written in phase A, BEFORE the microphone port -- never
-	 * after it. That is what keeps the capture-only commit fail-closed under a persistent bus
-	 * failure that also kills the quiesce.
-	 */
+	/* Assert the DAC mute before the final capture-port write. */
 	for (int i = 0; i < n; i++) {
 		if (emul_es8311_write_at(emul, i) == ES8311_REG_DAC_MUTE) {
 			dac_mute_idx = i;
 		}
 	}
-	zassert_true(
-		dac_mute_idx >= 0 && dac_mute_idx < n - 1,
-		"the DAC mute must be written BEFORE the microphone opener (mute at %d, mic at %d)",
-		dac_mute_idx, n - 1);
+	zassert_true(dac_mute_idx >= 0 && dac_mute_idx < n - 1,
+		     "DAC mute must precede the capture-port write (mute at %d, capture at %d)",
+		     dac_mute_idx, n - 1);
 	zassert_equal(emul_es8311_wval_at(emul, dac_mute_idx), ES8311_DAC_MUTE_ON,
 		      "the DAC must be held MUTED on a capture-only route, not unmuted");
 }
 
-/*
- * PERSISTENT FAIL-BEFORE-EFFECT. fail_from(idx) returns -EIO on transfer idx and every one after
- * it, BEFORE the write takes effect, so the error-path quiesce fails on the same dead bus. This is
- * what separates fail-closed by ORDERING from fail-closed-if-the-cleanup-runs: an opener is safe
- * only if it is genuinely the LAST write, so that a write failing after it cannot have opened it.
- *
- * configure() leaves the DAC muted, so the only converter it opens is the microphone, and that is
- * its last write. So under a persistent fail-before-effect BOTH converters stay muted on every
- * route: the speaker because configure() never unmutes it, the microphone because its opener is
- * the last write and never lands.
- *
- * This proves fail-closure for a fail-BEFORE-effect bus. A write that takes EFFECT and then reports
- * an error, on a bus that then dies forever, is a different fault the transport can leave
- * unrecoverable; the driver's contract there is best-effort, not a guarantee.
- */
+/* Persistent failures also reject cleanup; verify that configure never unmutes either path. */
 static void walk_persistent_failure_into(audio_route_t target, const char *name)
 {
 	struct audio_codec_cfg cfg;
@@ -2546,7 +2046,7 @@ static void walk_persistent_failure_into(audio_route_t target, const char *name)
 	for (int n = 0; n < FAULT_WALK_BOUND; n++) {
 		int ret;
 
-		/* Clean part, both openers seeded SHUT, so only a real write can open them. */
+		/* Seed both directions muted to detect an unmute before a later failure. */
 		emul_es8311_reset(emul);
 		reg_put(ES8311_REG_DAC_MUTE, ES8311_DAC_MUTE_ON);
 		reg_put(ES8311_REG_SDP_OUT, ES8311_SDP_I2S_16BIT | ES8311_SDP_MUTE);
@@ -2591,51 +2091,40 @@ ZTEST(es8311, test_persistent_fail_before_effect_does_not_strand_any_opener)
 	walk_persistent_failure_into(AUDIO_ROUTE_PLAYBACK_CAPTURE, "PLAYBACK_CAPTURE");
 }
 
-/*
- * The persistent walk again, but varying the mute/stopped STATE, not just the route. configure()
- * always leaves the DAC muted, so no state can make it the opener; the microphone is always the
- * only opener and always last. This checks that fail-closure is independent of OUTPUT_MUTE, the
- * stopped lifecycle and INPUT_MUTE -- a regression guard against a state-dependent unmute creeping
- * back into configure().
- */
+/* Repeat the persistent-failure walk across mute properties and lifecycle states. */
 ZTEST(es8311, test_persistent_fail_before_effect_is_fail_closed_across_state)
 {
 	const audio_property_value_t on = {.mute = true};
 	const audio_property_value_t off = {.mute = false};
 
-	audio_codec_set_property(codec, AUDIO_PROPERTY_OUTPUT_MUTE, AUDIO_CHANNEL_ALL, on);
+	zassert_ok(
+		audio_codec_set_property(codec, AUDIO_PROPERTY_OUTPUT_MUTE, AUDIO_CHANNEL_ALL, on));
 	walk_persistent_failure_into(AUDIO_ROUTE_PLAYBACK_CAPTURE, "PB_CAP+output_mute");
-	audio_codec_set_property(codec, AUDIO_PROPERTY_OUTPUT_MUTE, AUDIO_CHANNEL_ALL, off);
+	zassert_ok(audio_codec_set_property(codec, AUDIO_PROPERTY_OUTPUT_MUTE, AUDIO_CHANNEL_ALL,
+					    off));
 
 	audio_codec_stop_output(codec);
 	walk_persistent_failure_into(AUDIO_ROUTE_PLAYBACK_CAPTURE, "PB_CAP+output_stopped");
 	audio_codec_start_output(codec);
 
-	audio_codec_set_property(codec, AUDIO_PROPERTY_INPUT_MUTE, AUDIO_CHANNEL_ALL, on);
+	zassert_ok(
+		audio_codec_set_property(codec, AUDIO_PROPERTY_INPUT_MUTE, AUDIO_CHANNEL_ALL, on));
 	walk_persistent_failure_into(AUDIO_ROUTE_PLAYBACK_CAPTURE, "PB_CAP+input_mute");
-	audio_codec_set_property(codec, AUDIO_PROPERTY_INPUT_MUTE, AUDIO_CHANNEL_ALL, off);
+	zassert_ok(
+		audio_codec_set_property(codec, AUDIO_PROPERTY_INPUT_MUTE, AUDIO_CHANNEL_ALL, off));
 
-	audio_codec_set_property(codec, AUDIO_PROPERTY_OUTPUT_MUTE, AUDIO_CHANNEL_ALL, on);
-	audio_codec_set_property(codec, AUDIO_PROPERTY_INPUT_MUTE, AUDIO_CHANNEL_ALL, on);
+	zassert_ok(
+		audio_codec_set_property(codec, AUDIO_PROPERTY_OUTPUT_MUTE, AUDIO_CHANNEL_ALL, on));
+	zassert_ok(
+		audio_codec_set_property(codec, AUDIO_PROPERTY_INPUT_MUTE, AUDIO_CHANNEL_ALL, on));
 	walk_persistent_failure_into(AUDIO_ROUTE_PLAYBACK_CAPTURE, "PB_CAP+both_muted");
-	audio_codec_set_property(codec, AUDIO_PROPERTY_OUTPUT_MUTE, AUDIO_CHANNEL_ALL, off);
-	audio_codec_set_property(codec, AUDIO_PROPERTY_INPUT_MUTE, AUDIO_CHANNEL_ALL, off);
+	zassert_ok(audio_codec_set_property(codec, AUDIO_PROPERTY_OUTPUT_MUTE, AUDIO_CHANNEL_ALL,
+					    off));
+	zassert_ok(
+		audio_codec_set_property(codec, AUDIO_PROPERTY_INPUT_MUTE, AUDIO_CHANNEL_ALL, off));
 }
 
-/*
- * Reconfiguring a LIVE route. The persistent walks above start from a part that is already shut;
- * this starts from a RUNNING codec -- full-duplex, DAC unmuted by start_output(), microphone open
- * -- which is the state a reconfigure actually meets in service.
- *
- * Part A: a successful reconfigure must silence the OLD route's live converters BEFORE it moves the
- * clock tree, so neither the DAC nor the microphone is still live when the dividers shift under it.
- *
- * Part B: a FAILED reconfigure must never be the thing that unmutes the DAC. Opening the speaker is
- * start_output()'s job alone, so configure() writes 0x31 only as MUTE, wherever the bus dies. (That
- * the quiesce may not COMPLETE on a dead bus -- leaving a live converter live from a live start --
- * is the best-effort limit the failed-configure and persistent-walk tests already pin; no software
- * beats a dead bus.)
- */
+/* A live route must be muted before reclocking, including failed reconfigurations. */
 static void reconfigure_from_live_never_unmutes_the_dac(audio_route_t target, const char *name)
 {
 	struct audio_codec_cfg cfg;
@@ -2650,7 +2139,8 @@ static void reconfigure_from_live_never_unmutes_the_dac(audio_route_t target, co
 		make_cfg(&cfg, AUDIO_PCM_RATE_16K, AUDIO_ROUTE_PLAYBACK_CAPTURE);
 		zassert_ok(audio_codec_configure(codec, &cfg), "-> %s: setup configure must pass",
 			   name);
-		audio_codec_set_property(codec, AUDIO_PROPERTY_OUTPUT_MUTE, AUDIO_CHANNEL_ALL, off);
+		zassert_ok(audio_codec_set_property(codec, AUDIO_PROPERTY_OUTPUT_MUTE,
+						    AUDIO_CHANNEL_ALL, off));
 		audio_codec_start_output(codec);
 		zassert_equal(reg_get(ES8311_REG_DAC_MUTE) & 0x60U, 0x00U,
 			      "-> %s: precondition -- the DAC must be LIVE before the reconfigure",
@@ -2700,7 +2190,8 @@ ZTEST(es8311, test_reconfigure_from_a_live_route_quiesces_before_clocks_and_neve
 	emul_es8311_reset(emul);
 	make_cfg(&cfg, AUDIO_PCM_RATE_16K, AUDIO_ROUTE_PLAYBACK_CAPTURE);
 	zassert_ok(audio_codec_configure(codec, &cfg), "setup configure must pass");
-	audio_codec_set_property(codec, AUDIO_PROPERTY_OUTPUT_MUTE, AUDIO_CHANNEL_ALL, off);
+	zassert_ok(audio_codec_set_property(codec, AUDIO_PROPERTY_OUTPUT_MUTE, AUDIO_CHANNEL_ALL,
+					    off));
 	audio_codec_start_output(codec);
 	zassert_ok(audio_codec_start(codec, AUDIO_DAI_DIR_RX), "start(RX) failed");
 	zassert_equal(reg_get(ES8311_REG_DAC_MUTE) & 0x60U, 0x00U,
@@ -2721,6 +2212,8 @@ ZTEST(es8311, test_reconfigure_from_a_live_route_quiesces_before_clocks_and_neve
 			dac_mute = i;
 		} else if (r == ES8311_REG_SDP_OUT && sdp_out < 0) {
 			sdp_out = i;
+		} else {
+			/* Only the first write to each tracked register matters. */
 		}
 	}
 
@@ -2739,12 +2232,7 @@ ZTEST(es8311, test_reconfigure_from_a_live_route_quiesces_before_clocks_and_neve
 	reconfigure_from_live_never_unmutes_the_dac(AUDIO_ROUTE_PLAYBACK_CAPTURE, "live->PB_CAP");
 }
 
-/*
- * The three board-policy devicetree properties each reach the register they name. codec_profile
- * (native_sim.overlay) sets all of them to their non-default value -- right slot, 0 dB PGA,
- * line-out -- and the default node proves the defaults. This is what makes everest,es8311 a device
- * profile rather than one board's fixed tuning.
- */
+/* Compare default properties with the right-slot, 30 dB PGA profile. */
 ZTEST(es8311, test_board_policy_devicetree_properties)
 {
 	struct audio_codec_cfg cfg;
@@ -2774,15 +2262,7 @@ ZTEST(es8311, test_board_policy_devicetree_properties)
 		      "mic-pga-gain-db=30 must be MIC1 differential | 30 dB (0x14 = 0x1A)");
 }
 
-/*
- * apply_properties() BEST-EFFORT RE-MUTES a landed-then-errored unmute. fail_write_landed() is the
- * fault: a write LANDS in the register file and the transfer still returns -EIO. The DAC unmute
- * lands (register unmuted) and errors; apply() then best-effort re-mutes -- and because the re-mute
- * is another write to the same register, IT lands too (and also errors, harmlessly). So the DAC
- * ends MUTED even though the caller-visible unmute failed, and apply() still returns the error. A
- * best-effort mute is monotonic: it can only leave the path the same or safer, so re-muting is
- * strictly better than leaving a possibly-open path standing.
- */
+/* Model an unmute that takes effect but returns an error; the retry must mute it. */
 ZTEST(es8311, test_an_unmute_that_lands_then_errors_is_best_effort_remuted)
 {
 	audio_property_value_t muted = {.mute = true};
@@ -2804,43 +2284,79 @@ ZTEST(es8311, test_an_unmute_that_lands_then_errors_is_best_effort_remuted)
 		     "apply_properties() must still report the unmute's transport error");
 	emul_es8311_fail_write_landed(emul, -1);
 
-	/*
-	 * The unmute landed, but the best-effort re-mute landed on top of it. The DAC ends MUTED,
-	 * not left open, even though apply() failed -- a monotonic mute is strictly safer than
-	 * leaving a path that might be open.
-	 */
 	zassert_equal(reg_get(ES8311_REG_DAC_MUTE) & 0x60U, 0x60U,
 		      "a landed-then-errored unmute must be best-effort re-muted, not left open");
 }
 
-/*
- * The same best-effort re-mute on the MICROPHONE side. A landed-then-errored SDP_OUT unmute is
- * re-closed too, so an errored apply() aims BOTH converters back at muted, not just the speaker.
- */
 ZTEST(es8311, test_a_mic_unmute_that_lands_then_errors_is_best_effort_remuted)
 {
-	/*
-	 * The fixture configured PLAYBACK_CAPTURE with the microphone unmuted (adc_mute is false),
-	 * so apply_properties() will unmute the microphone. Seed the port muted, then make every
-	 * SDP_OUT write land-then-error.
-	 */
+	int n;
+
+	/* Start RX so fault injection reaches the unmute rather than the initial mute phase. */
+	zassert_ok(audio_codec_start(codec, AUDIO_DAI_DIR_RX), "start(RX) failed");
+
 	reg_put(ES8311_REG_SDP_OUT, ES8311_SDP_I2S_16BIT | ES8311_SDP_MUTE);
+	emul_es8311_reset_log(emul);
 	emul_es8311_fail_write_landed(emul, ES8311_REG_SDP_OUT);
 	zassert_true(audio_codec_apply_properties(codec) < 0,
 		     "apply_properties() must report the microphone unmute's transport error");
 	emul_es8311_fail_write_landed(emul, -1);
 
+	/* The unmute went out and the re-mute followed it, rather than one mute standing in. */
+	n = emul_es8311_write_count(emul);
+	zassert_true(n >= 2, "expected the unmute and its re-mute, got %d writes", n);
+	zassert_equal(emul_es8311_write_at(emul, n - 2), ES8311_REG_SDP_OUT,
+		      "the second-to-last write must be the microphone unmute");
+	zassert_equal(emul_es8311_wval_at(emul, n - 2), ES8311_SDP_I2S_16BIT,
+		      "the microphone unmute must clear the mute bit");
+	zassert_equal(emul_es8311_write_at(emul, n - 1), ES8311_REG_SDP_OUT,
+		      "the last write must be the re-mute");
+	zassert_equal(emul_es8311_wval_at(emul, n - 1), ES8311_SDP_I2S_16BIT | ES8311_SDP_MUTE,
+		      "the re-mute must set the mute bit back");
+
 	zassert_equal(reg_get(ES8311_REG_SDP_OUT) & ES8311_SDP_MUTE, ES8311_SDP_MUTE,
 		      "a landed-then-errored microphone unmute must be best-effort re-muted");
 }
 
-/*
- * THE QUIESCE IS PRIORITY-ORDERED. On a bus that fails partway through the cleanup the writes that
- * land are a PREFIX, so the most dangerous thing to leave live -- the speaker -- must be muted
- * FIRST. This pins the whole order the error-path quiesce emits: speaker mute, microphone mute,
- * DAC data port, then the three power-downs -- so every mute precedes every power-down, and the
- * one write to land first if only one lands is the speaker mute.
- */
+ZTEST(es8311, test_apply_re_mutes_a_stopped_mic_whose_stop_glitched)
+{
+	/* Capture running, microphone live. */
+	zassert_ok(audio_codec_start(codec, AUDIO_DAI_DIR_RX), "start(RX) failed");
+	zassert_equal(reg_get(ES8311_REG_SDP_OUT) & ES8311_SDP_MUTE, 0x00U,
+		      "precondition: microphone live");
+
+	/* stop(RX)'s mute write glitches on the bus. */
+	emul_es8311_fail_write_to(emul, ES8311_REG_SDP_OUT);
+	zassert_true(audio_codec_stop(codec, AUDIO_DAI_DIR_RX) < 0,
+		     "stop(RX) must report the failed mute");
+	emul_es8311_fail_write_to(emul, -1);
+	zassert_equal(reg_get(ES8311_REG_SDP_OUT) & ES8311_SDP_MUTE, 0x00U,
+		      "the glitched stop left the microphone live -- the hazard apply has to heal");
+
+	/* A later apply_properties() must re-mute the stopped input. */
+	zassert_ok(audio_codec_apply_properties(codec), "apply_properties failed");
+	zassert_equal(reg_get(ES8311_REG_SDP_OUT) & ES8311_SDP_MUTE, ES8311_SDP_MUTE,
+		      "apply_properties() must re-mute a stopped microphone whose stop glitched: "
+		      "a stopped ADC is a muted ADC");
+}
+
+/* A failed TX unmute must undo the RX unmute sent by the same apply call. */
+ZTEST(es8311, test_a_failed_speaker_unmute_backs_out_the_microphone)
+{
+	zassert_ok(audio_codec_start(codec, AUDIO_DAI_DIR_RX), "start(RX) failed");
+
+	/* Start both directions, then seed muted hardware to observe both unmute writes. */
+	reg_put(ES8311_REG_DAC_MUTE, ES8311_DAC_MUTE_ON);
+	emul_es8311_fail_write_to(emul, ES8311_REG_DAC_MUTE);
+	zassert_true(audio_codec_apply_properties(codec) < 0,
+		     "apply_properties() must report the failed speaker unmute");
+	emul_es8311_fail_write_to(emul, -1);
+
+	zassert_equal(reg_get(ES8311_REG_SDP_OUT) & ES8311_SDP_MUTE, ES8311_SDP_MUTE,
+		      "a failed speaker unmute must back out the microphone unmute before it");
+}
+
+/* Check the attempted cleanup order even if later writes could fail. */
 ZTEST(es8311, test_quiesce_mutes_the_speaker_first)
 {
 	static const uint8_t expect[] = {
@@ -2850,10 +2366,7 @@ ZTEST(es8311, test_quiesce_mutes_the_speaker_first)
 	struct audio_codec_cfg cfg;
 	int n;
 
-	/*
-	 * Fail a configure() mid-sequence so the error-path quiesce runs and is logged. fail_at
-	 * fires once, so the quiesce itself completes and every one of its writes is recorded.
-	 */
+	/* Use a one-shot fault so the cleanup writes can complete and be logged. */
 	emul_es8311_reset_log(emul);
 	make_cfg(&cfg, AUDIO_PCM_RATE_16K, AUDIO_ROUTE_PLAYBACK);
 	emul_es8311_fail_at(emul, 8);
@@ -2873,10 +2386,6 @@ ZTEST(es8311, test_quiesce_mutes_the_speaker_first)
 		      "the quiesce's first write must be a DAC MUTE, not an unmute");
 }
 
-/*
- * The RX half of test_configure_leaves_the_output_stopped: configure() powers the capture path
- * but leaves the microphone MUTED, so start(RX) is the first unmute.
- */
 ZTEST(es8311, test_configure_leaves_both_directions_stopped)
 {
 	struct audio_codec_cfg cfg;
@@ -2900,11 +2409,32 @@ ZTEST(es8311, test_start_rx_is_the_first_microphone_unmute)
 		      "start(RX) must open the microphone with the port format intact");
 }
 
-/*
- * stop(RX) must be DURABLE. A later apply_properties() carrying an unmuted INPUT_MUTE must not
- * re-open a microphone the application stopped. The DAC has had this gate all along; the ADC did
- * not, so one set_property(INPUT_MUTE, false) re-opened it.
- */
+ZTEST(es8311, test_start_rx_failure_before_write_keeps_input_stopped)
+{
+	emul_es8311_fail_at(emul, 0);
+	zassert_equal(audio_codec_start(codec, AUDIO_DAI_DIR_RX), -EIO);
+	zassert_equal(reg_get(ES8311_REG_SDP_OUT), ES8311_SDP_I2S_16BIT | ES8311_SDP_MUTE);
+
+	zassert_ok(audio_codec_apply_properties(codec));
+	zassert_equal(reg_get(ES8311_REG_SDP_OUT), ES8311_SDP_I2S_16BIT | ES8311_SDP_MUTE);
+	zassert_ok(audio_codec_start(codec, AUDIO_DAI_DIR_RX));
+	zassert_equal(reg_get(ES8311_REG_SDP_OUT), ES8311_SDP_I2S_16BIT);
+}
+
+ZTEST(es8311, test_start_rx_failure_after_write_remutes_input)
+{
+	/* The unmute takes effect even though the bus reports an error. */
+	emul_es8311_fail_write_landed_value(emul, ES8311_REG_SDP_OUT, ES8311_SDP_I2S_16BIT);
+	zassert_equal(audio_codec_start(codec, AUDIO_DAI_DIR_RX), -EIO);
+	emul_es8311_fail_write_landed(emul, -1);
+	zassert_equal(reg_get(ES8311_REG_SDP_OUT), ES8311_SDP_I2S_16BIT | ES8311_SDP_MUTE);
+
+	zassert_ok(audio_codec_apply_properties(codec));
+	zassert_equal(reg_get(ES8311_REG_SDP_OUT), ES8311_SDP_I2S_16BIT | ES8311_SDP_MUTE);
+	zassert_ok(audio_codec_start(codec, AUDIO_DAI_DIR_RX));
+	zassert_equal(reg_get(ES8311_REG_SDP_OUT), ES8311_SDP_I2S_16BIT);
+}
+
 ZTEST(es8311, test_stop_rx_survives_apply_properties)
 {
 	const audio_property_value_t unmuted = {.mute = false};
@@ -2948,20 +2478,28 @@ ZTEST(es8311, test_reconfigure_resets_rx_lifecycle_to_stopped)
 
 ZTEST(es8311, test_duplicate_start_rx_is_idempotent)
 {
+	const audio_property_value_t muted = {.mute = true};
+	const audio_property_value_t quiet = {.vol = -40};
 	int n;
 
 	zassert_ok(audio_codec_start(codec, AUDIO_DAI_DIR_RX), "start(RX) failed");
+	zassert_ok(audio_codec_set_property(codec, AUDIO_PROPERTY_INPUT_MUTE, AUDIO_CHANNEL_ALL,
+					    muted));
+	zassert_ok(audio_codec_set_property(codec, AUDIO_PROPERTY_INPUT_VOLUME, AUDIO_CHANNEL_ALL,
+					    quiet));
 
 	emul_es8311_reset_log(emul);
 	zassert_ok(audio_codec_start(codec, AUDIO_DAI_DIR_RX), "duplicate start(RX) failed");
 	n = emul_es8311_write_count(emul);
 	zassert_equal(n, 0, "a duplicate start(RX) emitted %d writes", n);
+	zassert_equal(reg_get(ES8311_REG_SDP_OUT), ES8311_SDP_I2S_16BIT);
+	zassert_equal(reg_get(ES8311_REG_ADC_VOLUME), 0xBFU);
+	zassert_ok(audio_codec_apply_properties(codec));
+	zassert_equal(reg_get(ES8311_REG_SDP_OUT), ES8311_SDP_I2S_16BIT | ES8311_SDP_MUTE);
+	zassert_equal(reg_get(ES8311_REG_ADC_VOLUME), 0x6FU);
 }
 
-/*
- * The TXRX rollback undoes the opener THIS call made, and only that one. start_tx_locked()
- * unmutes at 0x31, so failing that write fails the TX half and arms the rollback.
- */
+/* Rollback must not stop RX if it was already running before this call. */
 ZTEST(es8311, test_txrx_start_failure_does_not_stop_preexisting_rx)
 {
 	/* The fixture leaves the output STARTED, and a started TX takes the idempotent path. */
@@ -2997,11 +2535,6 @@ ZTEST(es8311, test_txrx_start_failure_rolls_back_rx_opened_by_this_call)
 		      "a failed TXRX start left the microphone this call opened running");
 }
 
-/*
- * The off switch may not be gated on the route cache. configure() clears that cache before it
- * writes anything, so a configure() that fails on its first write leaves capture false while the
- * microphone is still live -- and that is precisely when a caller reaches for stop(RX).
- */
 ZTEST(es8311, test_stop_rx_still_mutes_after_a_failed_configure)
 {
 	struct audio_codec_cfg cfg;
@@ -3023,4 +2556,286 @@ ZTEST(es8311, test_stop_rx_still_mutes_after_a_failed_configure)
 		      "stop(RX) skipped the mute because the route cache had been cleared");
 }
 
-ZTEST_SUITE(es8311, NULL, NULL, es8311_before, NULL, NULL);
+static void check_apply_recovery(audio_route_t route, audio_dai_dir_t started, uint8_t fault_reg,
+				 audio_dai_dir_t rolled_back, bool landed)
+{
+	struct audio_codec_cfg cfg;
+	const audio_property_value_t muted = {.mute = true};
+	const audio_property_value_t unmuted = {.mute = false};
+
+	make_cfg(&cfg, AUDIO_PCM_RATE_16K, route);
+	zassert_ok(audio_codec_configure(codec, &cfg));
+	zassert_ok(audio_codec_set_property(codec, AUDIO_PROPERTY_OUTPUT_MUTE, AUDIO_CHANNEL_ALL,
+					    muted));
+	zassert_ok(audio_codec_set_property(codec, AUDIO_PROPERTY_INPUT_MUTE, AUDIO_CHANNEL_ALL,
+					    muted));
+	zassert_ok(audio_codec_start(codec, started));
+	zassert_ok(audio_codec_set_property(codec, AUDIO_PROPERTY_OUTPUT_MUTE, AUDIO_CHANNEL_ALL,
+					    unmuted));
+	zassert_ok(audio_codec_set_property(codec, AUDIO_PROPERTY_INPUT_MUTE, AUDIO_CHANNEL_ALL,
+					    unmuted));
+
+	if (landed) {
+		emul_es8311_fail_write_landed(emul, fault_reg);
+	} else {
+		emul_es8311_fail_write_to(emul, fault_reg);
+	}
+	zassert_equal(audio_codec_apply_properties(codec), -EIO);
+	emul_es8311_fail_write_landed(emul, -1);
+	emul_es8311_fail_write_to(emul, -1);
+
+	if ((rolled_back & AUDIO_DAI_DIR_TX) != 0U) {
+		zassert_equal(reg_get(ES8311_REG_DAC_MUTE), ES8311_DAC_MUTE_ON);
+	}
+	if ((rolled_back & AUDIO_DAI_DIR_RX) != 0U) {
+		zassert_equal(reg_get(ES8311_REG_SDP_OUT), ES8311_SDP_I2S_16BIT | ES8311_SDP_MUTE);
+	}
+
+	/* Applying properties again must not restart a rolled-back direction. */
+	zassert_ok(audio_codec_apply_properties(codec));
+	if ((rolled_back & AUDIO_DAI_DIR_TX) != 0U) {
+		zassert_equal(reg_get(ES8311_REG_DAC_MUTE), ES8311_DAC_MUTE_ON);
+	}
+	if ((rolled_back & AUDIO_DAI_DIR_RX) != 0U) {
+		zassert_equal(reg_get(ES8311_REG_SDP_OUT), ES8311_SDP_I2S_16BIT | ES8311_SDP_MUTE);
+	}
+
+	zassert_ok(audio_codec_start(codec, rolled_back));
+	zassert_equal(reg_get(ES8311_REG_DAC_MUTE), (started & AUDIO_DAI_DIR_TX) != 0U
+							    ? ES8311_DAC_MUTE_OFF
+							    : ES8311_DAC_MUTE_ON);
+	zassert_equal(reg_get(ES8311_REG_SDP_OUT),
+		      ES8311_SDP_I2S_16BIT |
+			      ((started & AUDIO_DAI_DIR_RX) != 0U ? 0U : ES8311_SDP_MUTE));
+}
+
+ZTEST(es8311, test_apply_rx_rollback_is_restartable)
+{
+	for (int landed = 0; landed < 2; landed++) {
+		check_apply_recovery(AUDIO_ROUTE_CAPTURE, AUDIO_DAI_DIR_RX, ES8311_REG_SDP_OUT,
+				     AUDIO_DAI_DIR_RX, landed != 0);
+	}
+}
+
+ZTEST(es8311, test_apply_tx_rollback_is_restartable)
+{
+	for (int landed = 0; landed < 2; landed++) {
+		check_apply_recovery(AUDIO_ROUTE_PLAYBACK, AUDIO_DAI_DIR_TX, ES8311_REG_DAC_MUTE,
+				     AUDIO_DAI_DIR_TX, landed != 0);
+	}
+}
+
+ZTEST(es8311, test_apply_tx_rollback_restarts_both_directions)
+{
+	for (int landed = 0; landed < 2; landed++) {
+		check_apply_recovery(AUDIO_ROUTE_PLAYBACK_CAPTURE, AUDIO_DAI_DIR_TXRX,
+				     ES8311_REG_DAC_MUTE, AUDIO_DAI_DIR_TXRX, landed != 0);
+	}
+}
+
+ZTEST(es8311, test_apply_rx_rollback_keeps_tx_started)
+{
+	for (int landed = 0; landed < 2; landed++) {
+		check_apply_recovery(AUDIO_ROUTE_PLAYBACK_CAPTURE, AUDIO_DAI_DIR_TXRX,
+				     ES8311_REG_SDP_OUT, AUDIO_DAI_DIR_RX, landed != 0);
+	}
+}
+
+ZTEST(es8311, test_apply_rollback_preserves_other_direction_state)
+{
+	const audio_property_value_t muted = {.mute = true};
+	const audio_property_value_t unmuted = {.mute = false};
+
+	check_apply_recovery(AUDIO_ROUTE_PLAYBACK_CAPTURE, AUDIO_DAI_DIR_TX, ES8311_REG_DAC_MUTE,
+			     AUDIO_DAI_DIR_TX, true);
+	check_apply_recovery(AUDIO_ROUTE_PLAYBACK_CAPTURE, AUDIO_DAI_DIR_RX, ES8311_REG_SDP_OUT,
+			     AUDIO_DAI_DIR_RX, true);
+
+	/* TX rollback must not stop an RX direction held muted by its property. */
+	zassert_ok(audio_codec_start(codec, AUDIO_DAI_DIR_TXRX));
+	zassert_ok(audio_codec_set_property(codec, AUDIO_PROPERTY_INPUT_MUTE, AUDIO_CHANNEL_ALL,
+					    muted));
+	zassert_ok(audio_codec_apply_properties(codec));
+	emul_es8311_fail_write_to(emul, ES8311_REG_DAC_MUTE);
+	zassert_equal(audio_codec_apply_properties(codec), -EIO);
+	emul_es8311_fail_write_to(emul, -1);
+	zassert_ok(audio_codec_set_property(codec, AUDIO_PROPERTY_INPUT_MUTE, AUDIO_CHANNEL_ALL,
+					    unmuted));
+	zassert_ok(audio_codec_apply_properties(codec));
+	zassert_equal(reg_get(ES8311_REG_SDP_OUT), ES8311_SDP_I2S_16BIT);
+	zassert_equal(reg_get(ES8311_REG_DAC_MUTE), ES8311_DAC_MUTE_ON);
+}
+
+static void check_start_volume(audio_dai_dir_t dir, bool legacy, bool muted)
+{
+	const uint8_t volume_reg =
+		dir == AUDIO_DAI_DIR_TX ? ES8311_REG_DAC_VOLUME : ES8311_REG_ADC_VOLUME;
+	const uint8_t mute_reg = dir == AUDIO_DAI_DIR_TX ? ES8311_REG_DAC_MUTE : ES8311_REG_SDP_OUT;
+	const uint8_t mute_mask = dir == AUDIO_DAI_DIR_TX ? ES8311_DAC_MUTE_ON : ES8311_SDP_MUTE;
+	const audio_property_t prop = dir == AUDIO_DAI_DIR_TX ? AUDIO_PROPERTY_OUTPUT_VOLUME
+							      : AUDIO_PROPERTY_INPUT_VOLUME;
+	const audio_property_t mute_prop =
+		dir == AUDIO_DAI_DIR_TX ? AUDIO_PROPERTY_OUTPUT_MUTE : AUDIO_PROPERTY_INPUT_MUTE;
+	const audio_property_value_t loud = {.vol = 32};
+	const audio_property_value_t quiet = {.vol = -40};
+	const audio_property_value_t mute_value = {.mute = muted};
+	uint8_t volume = 0xFFU;
+	bool saw_unmute = false;
+
+	zassert_ok(audio_codec_stop(codec, dir));
+	zassert_ok(audio_codec_set_property(codec, prop, AUDIO_CHANNEL_ALL, loud));
+	zassert_ok(audio_codec_apply_properties(codec));
+	zassert_equal(reg_get(volume_reg), 0xFFU);
+	zassert_ok(audio_codec_set_property(codec, prop, AUDIO_CHANNEL_ALL, quiet));
+	zassert_ok(audio_codec_set_property(codec, mute_prop, AUDIO_CHANNEL_ALL, mute_value));
+	zassert_equal(reg_get(volume_reg), 0xFFU, "set_property must only cache volume");
+	emul_es8311_reset_log(emul);
+	if (legacy) {
+		audio_codec_start_output(codec);
+	} else {
+		zassert_ok(audio_codec_start(codec, dir));
+	}
+	for (int i = 0; i < emul_es8311_write_count(emul); i++) {
+		int reg = emul_es8311_write_at(emul, i);
+		int val = emul_es8311_wval_at(emul, i);
+
+		if (reg == volume_reg) {
+			volume = val;
+		}
+		if (reg == mute_reg && (val & mute_mask) == 0U) {
+			zassert_false(muted, "start ignored the cached mute property");
+			zassert_equal(volume, 0x6FU, "unmute used the previous volume");
+			saw_unmute = true;
+		}
+	}
+	zassert_equal(saw_unmute, !muted);
+	zassert_equal(reg_get(volume_reg), 0x6FU);
+	zassert_equal(reg_get(mute_reg) & mute_mask, muted ? mute_mask : 0U);
+}
+
+ZTEST(es8311, test_start_tx_applies_staged_volume)
+{
+	check_start_volume(AUDIO_DAI_DIR_TX, false, true);
+	check_start_volume(AUDIO_DAI_DIR_TX, false, false);
+}
+
+ZTEST(es8311, test_start_output_applies_staged_volume)
+{
+	check_start_volume(AUDIO_DAI_DIR_TX, true, true);
+	check_start_volume(AUDIO_DAI_DIR_TX, true, false);
+}
+
+ZTEST(es8311, test_start_rx_applies_staged_volume)
+{
+	check_start_volume(AUDIO_DAI_DIR_RX, false, true);
+	check_start_volume(AUDIO_DAI_DIR_RX, false, false);
+}
+
+static void check_start_volume_failure(audio_dai_dir_t dir)
+{
+	const uint8_t volume_reg =
+		dir == AUDIO_DAI_DIR_TX ? ES8311_REG_DAC_VOLUME : ES8311_REG_ADC_VOLUME;
+	const uint8_t mute_reg = dir == AUDIO_DAI_DIR_TX ? ES8311_REG_DAC_MUTE : ES8311_REG_SDP_OUT;
+	const uint8_t mute_mask = dir == AUDIO_DAI_DIR_TX ? ES8311_DAC_MUTE_ON : ES8311_SDP_MUTE;
+
+	for (int landed = 0; landed < 2; landed++) {
+		zassert_ok(audio_codec_stop(codec, dir));
+		if (landed != 0) {
+			emul_es8311_fail_write_landed(emul, volume_reg);
+		} else {
+			emul_es8311_fail_write_to(emul, volume_reg);
+		}
+		zassert_equal(audio_codec_start(codec, dir), -EIO);
+		emul_es8311_fail_write_landed(emul, -1);
+		emul_es8311_fail_write_to(emul, -1);
+		zassert_equal(reg_get(mute_reg) & mute_mask, mute_mask);
+		zassert_ok(audio_codec_apply_properties(codec));
+		zassert_equal(reg_get(mute_reg) & mute_mask, mute_mask);
+		zassert_ok(audio_codec_start(codec, dir));
+		zassert_equal(reg_get(mute_reg) & mute_mask, 0U);
+	}
+}
+
+ZTEST(es8311, test_start_tx_volume_failure_keeps_output_stopped)
+{
+	check_start_volume_failure(AUDIO_DAI_DIR_TX);
+}
+
+ZTEST(es8311, test_start_rx_volume_failure_keeps_input_stopped)
+{
+	check_start_volume_failure(AUDIO_DAI_DIR_RX);
+}
+
+static void check_start_mute_failure(audio_dai_dir_t dir)
+{
+	const uint8_t volume_reg =
+		dir == AUDIO_DAI_DIR_TX ? ES8311_REG_DAC_VOLUME : ES8311_REG_ADC_VOLUME;
+	const uint8_t mute_reg = dir == AUDIO_DAI_DIR_TX ? ES8311_REG_DAC_MUTE : ES8311_REG_SDP_OUT;
+	const audio_property_t prop = dir == AUDIO_DAI_DIR_TX ? AUDIO_PROPERTY_OUTPUT_VOLUME
+							      : AUDIO_PROPERTY_INPUT_VOLUME;
+	const audio_property_value_t loud = {.vol = 32};
+
+	zassert_ok(audio_codec_start(codec, dir));
+	emul_es8311_fail_write_to(emul, mute_reg);
+	zassert_equal(audio_codec_stop(codec, dir), -EIO);
+	zassert_ok(audio_codec_set_property(codec, prop, AUDIO_CHANNEL_ALL, loud));
+	zassert_equal(audio_codec_start(codec, dir), -EIO);
+	emul_es8311_fail_write_to(emul, -1);
+	zassert_equal(reg_get(volume_reg), 0xBFU, "failed mute was followed by a volume increase");
+	zassert_ok(audio_codec_start(codec, dir));
+	zassert_equal(reg_get(volume_reg), 0xFFU);
+}
+
+ZTEST(es8311, test_start_tx_mute_failure_blocks_volume_increase)
+{
+	check_start_mute_failure(AUDIO_DAI_DIR_TX);
+}
+
+ZTEST(es8311, test_start_rx_mute_failure_blocks_volume_increase)
+{
+	check_start_mute_failure(AUDIO_DAI_DIR_RX);
+}
+
+ZTEST(es8311, test_start_tx_failure_after_write_remutes_output)
+{
+	zassert_ok(audio_codec_stop(codec, AUDIO_DAI_DIR_TX));
+	emul_es8311_fail_write_landed_value(emul, ES8311_REG_DAC_MUTE, ES8311_DAC_MUTE_OFF);
+	zassert_equal(audio_codec_start(codec, AUDIO_DAI_DIR_TX), -EIO);
+	emul_es8311_fail_write_landed(emul, -1);
+	zassert_equal(reg_get(ES8311_REG_DAC_MUTE), ES8311_DAC_MUTE_ON);
+	zassert_ok(audio_codec_apply_properties(codec));
+	zassert_equal(reg_get(ES8311_REG_DAC_MUTE), ES8311_DAC_MUTE_ON);
+	zassert_ok(audio_codec_start(codec, AUDIO_DAI_DIR_TX));
+	zassert_equal(reg_get(ES8311_REG_DAC_MUTE), ES8311_DAC_MUTE_OFF);
+}
+
+ZTEST(es8311, test_start_recovers_after_each_transfer_fails)
+{
+	static const audio_dai_dir_t directions[] = {AUDIO_DAI_DIR_TX, AUDIO_DAI_DIR_RX};
+
+	for (size_t i = 0; i < ARRAY_SIZE(directions); i++) {
+		audio_dai_dir_t dir = directions[i];
+		uint8_t reg = dir == AUDIO_DAI_DIR_TX ? ES8311_REG_DAC_MUTE : ES8311_REG_SDP_OUT;
+		uint8_t mask = dir == AUDIO_DAI_DIR_TX ? ES8311_DAC_MUTE_ON : ES8311_SDP_MUTE;
+		int transfers;
+
+		zassert_ok(audio_codec_stop(codec, dir));
+		emul_es8311_reset_log(emul);
+		zassert_ok(audio_codec_start(codec, dir));
+		transfers = emul_es8311_write_count(emul);
+		zassert_true(transfers >= 2 && transfers < 8);
+		for (int n = 0; n < transfers; n++) {
+			zassert_ok(audio_codec_stop(codec, dir));
+			emul_es8311_fail_at(emul, n);
+			zassert_equal(audio_codec_start(codec, dir), -EIO);
+			emul_es8311_fail_at(emul, -1);
+			zassert_equal(reg_get(reg) & mask, mask);
+			zassert_ok(audio_codec_apply_properties(codec));
+			zassert_equal(reg_get(reg) & mask, mask);
+			zassert_ok(audio_codec_start(codec, dir));
+			zassert_equal(reg_get(reg) & mask, 0U);
+		}
+	}
+}
+
+ZTEST_SUITE(es8311, NULL, NULL, es8311_before, es8311_after, NULL);

@@ -1,52 +1,51 @@
 # ES8311 module checklist
 
-The [upstream driver PR](https://github.com/zephyrproject-rtos/zephyr/pull/113312)
-merged on 2026-11-17. The [test-local emulator follow-up](https://github.com/zephyrproject-rtos/zephyr/pull/126135)
-is still open as of 2026-11-28. A second codec-driver submission is not needed.
+The module's driver and binding match Zephyr
+[`bc833f469ee6`](https://github.com/zephyrproject-rtos/zephyr/tree/bc833f469ee653b7755881b8850792a4e14bacbb).
+Its tests use the test-local emulator layout from
+[PR #126135](https://github.com/zephyrproject-rtos/zephyr/pull/126135),
+revision `0acb9c0a6f50`. The [codec driver PR](https://github.com/zephyrproject-rtos/zephyr/pull/113312)
+is merged; another codec submission is not needed.
 
-This file describes the older module copy tracked in this repository. Its
-driver, binding, emulator and tests still need synchronization with the merged
-implementation in a separate change. The out-of-tree Kconfig dependency and
-the pinned workspace's test-metadata filename need to remain compatible with
-the module build.
+## Source and module compatibility
 
-## Mechanical checks
+The driver, binding, emulator and 100-case test body are copied unchanged.
+`scripts/sync_es8311_upstream.py` emits the upstream Kconfig by removing only
+the module's explicit `AUDIO_CODEC` dependency. The pinned workspace uses
+`testcase.yaml` where current upstream uses `tests.yaml`.
 
-`bash verify.sh` runs the readiness checks and source-emission helper. Together
-they check:
+The emulator is compiled by its test application, not the production audio
+library. It has no production Kconfig option. `bash verify.sh` checks source
+format, declared case count and emission; it does not execute the codec.
 
-- C line lengths, ASCII, trailing whitespace and license headers.
-- The generic `everest,es8311` compatible and audio-codec driver class.
-- Consistency between the documented test count and source declarations.
-- Source emission through `scripts/sync_es8311_upstream.py`.
+## Host and build validation
 
-The earlier module validation recorded twister native_sim **81/81**. The
-mechanical check confirms that 81 cases remain declared; it does not execute
-them. Consult the test reports for the revision actually run.
+On Zephyr `697b32395`, twister native_sim **100/100** cases pass in each
+32-bit and 64-bit GCC/Clang configuration. The shuffled-repeat scenario runs
+each case six times per boot. The 64-bit suite also passes with address and
+undefined-behavior sanitizers. These are register-emulator tests: they do not
+model analog settling, I2S data, clocks or power sequencing.
 
-## Runtime and build validation
+The app now starts its codec directions after starting I2S, and stops those
+directions before dropping the clocks. Capture sessions explicitly start RX;
+the TX transport used for their shared clock does not unmute the DAC. A
+session mutex keeps the UI helpers and capture worker from taking each
+other's streams. Start errors take the same bounded stop/DROP path. An I2C
+failure can still prevent confirming mute and is reported as an error.
 
-The module uses `tests/drivers/audio/es8311/testcase.yaml`, and its emulator
-currently lives in `drivers/audio/`. The merged upstream driver and the open
-emulator-relocation follow-up have a different source history. Their test
-results must not be attributed to this older copy.
-
-After synchronization, run the module's native tests against the pinned
-workspace, including errors and cleanup, then build the StickS3 app and the
-relevant audio build-all configurations. Recheck the emitted upstream form
-separately. The `upstream-main` CI job grafts the module copy into upstream
-and attempts a build; it does not compare the implementation with the merged
-driver or run audio on a board.
+`tests/app_audio_stream` links the actual app helper and codec emulator with
+a fault-injected I2S backend. It covers ordering, capture activation,
+direction isolation and start/stop failures. It does not validate the ESP32
+transport on hardware. The rate-sweep clock measurement and I2S stress modes
+keep the codec muted while exercising the transport.
 
 ## Hardware evidence
 
 The earlier HW-016 through HW-034 records retain their original experimental
-scope and firmware revisions. They do not validate current upstream audio or
-a newly synchronized module. A new board result needs its exact revision,
+scope and firmware revisions. They do not validate this synchronization or
+the app lifecycle changes. A new board result needs its exact revision,
 build/flash/serial logs and photo or video evidence.
 
-The app owns supplies, I2S clocks and amplifier sequencing. Any new settling,
-clock or power-transition claim must be checked on the board rather than
-inferred from register-emulator tests.
-
+The app owns supplies, I2S clocks and amplifier sequencing. Validate analog
+settling, power transitions, playback and microphone capture on the board.
 Current integration tasks are tracked in [the upstream plan](../07_UPSTREAM_PLAN.md).

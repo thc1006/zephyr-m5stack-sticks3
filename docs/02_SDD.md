@@ -6,7 +6,22 @@ Use the upstream StickS3 board and the existing M5PM1 and pulse_io drivers as
 the baseline for remaining integration. Describe merged, pending and local
 work separately. Preserve the revision and limits of historical hardware
 evidence; a current documentation update does not establish a new board run.
-Keep the unpublished ES8311 module synchronization separate from this update.
+The following section records the separate ES8311 code synchronization.
+
+## ES8311 module synchronization (2026-11-28)
+
+Use the merged Zephyr codec and binding at `bc833f469ee6`, with the test-local
+emulator layout from PR #126135 (`0acb9c0a6f50`). Keep the driver and test
+sources byte-identical to that follow-up. The module needs an explicit
+`AUDIO_CODEC` dependency and `testcase.yaml` for its pinned Zephyr workspace;
+the emitter removes only that dependency for upstream use. Retain the
+driver's legacy output callbacks alongside its direction-aware API.
+The app must explicitly start RX for loopback, metering and recording. Start
+the I2S transport before unmuting its codec directions, and mute those owned
+directions before dropping their clocks. Roll back a failed start through the
+same stop path. Keep a small shared start/stop helper so its real ordering can
+be tested with the codec emulator and a fault-injected I2S backend. This
+synchronization does not establish new audio hardware behavior.
 
 ## 1. Purpose
 

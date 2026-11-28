@@ -1,54 +1,22 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Hsiu-Chi Tsai
 # SPDX-License-Identifier: Apache-2.0
-"""Emit the upstream form of the ES8311 driver from the copy tracked in this repo.
+"""Emit upstream driver files from this module's ES8311 sources.
 
-There is ONE tracked source of truth, `drivers/audio/es8311.c`, and it is the
-v4.4.0 form, because that is the Zephyr this repo pins and builds against.
+Only Kconfig needs rewriting: upstream sources it inside the AUDIO_CODEC
+guard, while the module needs an explicit dependency. Driver and emulator
+sources and the test body are copied unchanged. The pinned Zephyr revision
+uses testcase.yaml; upstream uses tests.yaml. The emulator is local to the test
+application. Metadata and CMake files are not emitted by this script.
 
-The driver itself is now byte-identical to the upstream copy: this tree tracks a
-Zephyr that has the audio-codec driver class from zephyrproject-rtos/zephyr#110631,
-so both sides use `DEVICE_API(audio_codec, ...)`. What still differs is the Kconfig,
-which has to state `depends on AUDIO_CODEC` out of tree because upstream sources the
-same file from inside `if AUDIO_CODEC`. This script emits the upstream form
-somewhere else. It never writes into the repo.
-
-The direction matters. This used to run the other way, copying an upstream file
-that lived outside the repo INTO the tree, which made an untracked file the real
-source and let the tracked one drift behind it silently. Now the file a reviewer
-can actually see is the one everything is generated from.
-
-Three things differ between here and upstream, and every difference lives in this
-one script so that none of them can drift quietly:
-
-  es8311.c        the DEVICE_API declaration (see above).
-  Kconfig.es8311  the `depends on AUDIO_CODEC`. Upstream sources every codec
-                  Kconfig from inside `if AUDIO_CODEC ... endif`, so not one of the
-                  eleven siblings states that dependency and ours must not either.
-                  Out of tree the file is sourced at the top level, where it has to.
-  testcase.yaml   the test metadata FILENAME. Upstream rejects the legacy
-                  `testcase.yaml` and requires `tests.yaml`; the twister in
-                  v4.4.0, which this repo pins and runs, finds nothing under the
-                  new name. So the tracked copy keeps the old name and the
-                  upstream form is emitted under the new one. Renaming the
-                  tracked file to satisfy upstream silently disables the entire
-                  suite here, with twister reporting success on zero tests.
-
-Usage:
-    python3 scripts/sync_es8311_upstream.py <output-dir>
-
-`scripts/graft_es8311_upstream.sh` calls this to plant the driver in a real Zephyr
-main tree and build it, which is how the "it compiles against upstream main" claim
-is kept honest rather than asserted.
+Usage: uv run scripts/sync_es8311_upstream.py <output-dir>
 """
 import io
 import os
 import sys
 
 # Present out of tree, absent upstream.
-KCONFIG_OOT_ONLY = """	# The upstream copy carries no such dependency, because upstream sources this
-	# file from inside `if AUDIO_CODEC`. Out of tree it is sourced at the top
-	# level, so it has to state it.
+KCONFIG_OOT_ONLY = """	# This module sources codec options outside the subsystem guard.
 	depends on AUDIO_CODEC
 """
 
@@ -56,6 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 AUDIO = os.path.join(HERE, os.pardir, "drivers", "audio")
 REPO_DRIVER = os.path.join(AUDIO, "es8311.c")
 REPO_KCONFIG = os.path.join(AUDIO, "Kconfig.es8311")
+TEST_SRC = os.path.join(HERE, os.pardir, "tests", "drivers", "audio", "es8311", "src")
 
 # Files that go upstream byte-for-byte. They need no rewriting, but they DO need
 # to travel with the driver: on 2026-08-09 the driver was synced with a
@@ -63,9 +32,9 @@ REPO_KCONFIG = os.path.join(AUDIO, "Kconfig.es8311")
 # and twister failed on a driver disagreeing with its own test. Emitting them here
 # makes that a mechanical step rather than something to remember.
 VERBATIM = [
-    os.path.join(AUDIO, "emul_es8311.c"),
-    os.path.join(AUDIO, "emul_es8311.h"),
-    os.path.join(HERE, os.pardir, "tests", "drivers", "audio", "es8311", "src", "main.c"),
+    os.path.join(TEST_SRC, "emul_es8311.c"),
+    os.path.join(TEST_SRC, "emul_es8311.h"),
+    os.path.join(TEST_SRC, "main.c"),
 ]
 
 
