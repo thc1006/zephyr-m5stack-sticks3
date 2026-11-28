@@ -1,5 +1,14 @@
 # Test-Driven Development Plan
 
+## Upstream tracking maintenance (2026-11-28)
+
+Check PR states and source links against the recorded upstream revision.
+Confirm that this repository has no board copy or board-root module setting,
+and that its build script uses ZEPHYR_EXTRA_MODULES. Verify the RMT backend
+and ESP32-S3 sample paths. Review the HW-034 build/flash/serial/photo record
+with its ordinary single-CS scope. Run verify.sh and check documentation
+links without treating the result as a firmware or hardware test.
+
 ## Testing philosophy
 
 Embedded board-port TDD is not only unit testing. It combines:

@@ -1,5 +1,13 @@
 # Software Design Document — M5StickS3 Zephyr Enablement
 
+## Upstream tracking maintenance (2026-11-28)
+
+Use the upstream StickS3 board and the existing M5PM1 and pulse_io drivers as
+the baseline for remaining integration. Describe merged, pending and local
+work separately. Preserve the revision and limits of historical hardware
+evidence; a current documentation update does not establish a new board run.
+Keep the unpublished ES8311 module synchronization separate from this update.
+
 ## 1. Purpose
 
 Provide a reproducible Zephyr board-port and validation project for M5Stack StickS3 / M5StickS3 K150.
