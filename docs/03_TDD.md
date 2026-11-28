@@ -1,5 +1,21 @@
 # Test-Driven Development Plan
 
+## Upstream publication gate regression tests (2026-11-28)
+
+Before changing the scripts, reproduce the false-clean paths with the
+current versions: a deleted comment author, malformed comment JSON, more
+than 100 comments, paginated review arrays with an approval on page two,
+and a failed fork-ref lookup. Test probe errors with the dismissal override
+enabled, and a PR head that changes while its reviews are read.
+
+The corrected scripts must fail these cases without printing a clean
+result. Positive controls cover an empty thread, another person's latest
+comment, no approvals, and a genuinely new branch. An approval must block
+by default; only that explicit result can be overridden. Check Bash syntax
+and run the fixture suite from `bash verify.sh` without network or containers.
+Run the message checks with ripgrep unavailable, including missing-sign-off
+and generated-footer rejection, to cover the CI runner's tool set.
+
 ## Upstream tracking maintenance (2026-11-28)
 
 Check PR states and source links against the recorded upstream revision.
