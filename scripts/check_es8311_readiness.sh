@@ -20,7 +20,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 DRIVER=drivers/audio/es8311.c
-EMUL=drivers/audio/emul_es8311.c
+EMUL=tests/drivers/audio/es8311/src/emul_es8311.c
 KCONFIG=drivers/audio/Kconfig.es8311
 BINDING=dts/bindings/audio/everest,es8311.yaml
 TEST=tests/drivers/audio/es8311/src/main.c

@@ -44,11 +44,12 @@ The [codec driver](https://github.com/zephyrproject-rtos/zephyr/pull/113312)
 merged on November 17. Its [test-local emulator follow-up](https://github.com/zephyrproject-rtos/zephyr/pull/126135)
 is still open. Do not open another codec driver PR.
 
-The public module copy predates the merged driver. Synchronize that copy in
-a separate change, retaining the out-of-tree Kconfig and pinned-workspace
-requirements, then run the codec regressions and target builds. Existing
-HW-016 through HW-034 records describe their original revisions; they do not
-establish behavior of the merged driver or a newly synchronized module.
+The module now uses the merged driver and binding at `bc833f469ee6`, with
+the test-local emulator layout from PR #126135 (`0acb9c0a6f50`). It retains
+the out-of-tree Kconfig dependency and pinned-workspace test metadata. The
+app explicitly starts capture and mutes its codec directions before dropping
+their I2S clocks. Existing HW-016 through HW-034 records describe their
+original revisions; a new board run must validate this synchronized version.
 
 The `upstream-main` CI job grafts the module copy into a fresh upstream tree
 and compiles it. It checks source compatibility, not equivalence with the

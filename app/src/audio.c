@@ -24,6 +24,7 @@
 #ifdef CONFIG_APP_AUDIO
 
 #include "audio_dsp.h"
+#include "audio_stream.h"
 
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
@@ -113,6 +114,8 @@ static const struct gpio_dt_spec amp_gpio =
  * volatile (a plain bool could be cached in the capture loop and never seen set).
  */
 static volatile bool ready;
+/* The UI helpers and capture worker share one I2S transport. */
+K_MUTEX_DEFINE(audio_session_lock);
 
 /*
  * Precomputed one-block 440 Hz mono sine, 16-bit signed, sampled at 16 kHz
@@ -406,7 +409,7 @@ static bool audio_slab_ok(const char *what)
 	return false;
 }
 
-void audio_beep(void)
+static void audio_beep_session(void)
 {
 	uint32_t total_frames;
 	uint32_t blocks;
@@ -426,9 +429,6 @@ void audio_beep(void)
 		blocks = 2U; /* keep the TX queue primed */
 	}
 
-	/* Unmute the codec DAC for the duration of the beep. */
-	audio_codec_start_output(codec_dev);
-
 	/*
 	 * Anti-click sequence:
 	 *  1. Pre-queue two blocks while still stopped so the DMA never starves
@@ -437,7 +437,7 @@ void audio_beep(void)
 	 *  3. Let the clocks/codec settle, THEN enable the amp -> the speaker is
 	 *     only ever driven once a clean signal is already flowing (no pop).
 	 *  4. Feed the rest of the tone.
-	 *  5. DRAIN (flush the queue + stop at block boundary).
+	 *  5. Allow a bounded interval for the queued tail.
 	 *  6. Disable the amp BEFORE the codec mute so the amp is silenced first.
 	 *  7. Mute the codec DAC.
 	 */
@@ -449,9 +449,9 @@ void audio_beep(void)
 		}
 	}
 
-	ret = i2s_trigger(i2s_dev, I2S_DIR_TX, I2S_TRIGGER_START);
+	ret = audio_stream_start(i2s_dev, I2S_DIR_TX, codec_dev, AUDIO_DAI_DIR_TX);
 	if (ret < 0) {
-		LOG_ERR("i2s_trigger(START) failed (%d)", ret);
+		LOG_ERR("beep start failed (%d)", ret);
 		goto stop_amp;
 	}
 
@@ -469,13 +469,7 @@ void audio_beep(void)
 		}
 	}
 
-	/* Flush whatever is queued and stop at the next block boundary. */
-	ret = i2s_trigger(i2s_dev, I2S_DIR_TX, I2S_TRIGGER_DRAIN);
-	if (ret < 0) {
-		LOG_WRN("i2s_trigger(DRAIN) failed (%d)", ret);
-	}
-
-	/* Give the queued blocks time to drain before cutting the amp. */
+	/* Give the queued tail time to play without an unbounded DRAIN. */
 	k_msleep(TONE_MS + AMP_SETTLE_MS);
 
 stop_amp:
@@ -487,7 +481,19 @@ stop_amp:
 	if (gpio_pin_set_dt(&amp_gpio, 0) < 0) {
 		LOG_ERR("amp OFF failed; speaker may remain enabled");
 	}
-	audio_codec_stop_output(codec_dev);
+	ret = audio_stream_stop(i2s_dev, I2S_DIR_TX, codec_dev, AUDIO_DAI_DIR_TX);
+	if (ret < 0) {
+		LOG_ERR("beep stop failed (%d)", ret);
+	}
+}
+
+void audio_beep(void)
+{
+	if (k_mutex_lock(&audio_session_lock, K_NO_WAIT) < 0) {
+		return;
+	}
+	audio_beep_session();
+	k_mutex_unlock(&audio_session_lock);
 }
 
 /* Capture scratch + the latest mic level. The capture thread (below) is the only
@@ -518,15 +524,8 @@ static int loop_tx(const int16_t *block)
 
 	ret = k_mem_slab_alloc(&tx_slab, &mem, K_MSEC(LOOP_IO_TIMEOUT_MS));
 	if (ret < 0) {
-		/* Slab exhausted: a prior underrun left the I2S in ERROR still holding
-		 * the TX blocks. PREPARE is the ONLY recovery from ERROR and frees the
-		 * queued blocks back to the slab (DROP does not). Then retry once.
-		 */
-		(void)i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_PREPARE);
-		ret = k_mem_slab_alloc(&tx_slab, &mem, K_MSEC(LOOP_IO_TIMEOUT_MS));
-		if (ret < 0) {
-			return ret;
-		}
+		/* End the session before recovery can stop its clocks. */
+		return ret;
 	}
 	memcpy(mem, block, BLOCK_SIZE);
 	ret = i2s_write(i2s_dev, mem, BLOCK_SIZE);
@@ -587,7 +586,7 @@ static int capture_report(const char *tag, uint32_t idx, bool probe)
 	return 0;
 }
 
-void audio_loopback(void)
+static void audio_loopback_session(void)
 {
 	int ret;
 
@@ -607,9 +606,12 @@ void audio_loopback(void)
 	 * pre-queue, so this run always starts clean (without it a single fault
 	 * would leave the loopback dead until reboot). Harmless when already idle.
 	 */
-	(void)i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_DROP);
-
-	audio_codec_start_output(codec_dev);
+	ret = audio_stream_stop(i2s_dev, I2S_DIR_BOTH, codec_dev, AUDIO_DAI_DIR_TXRX);
+	if (ret < 0) {
+		LOG_ERR("loopback reset failed (%d)", ret);
+		return;
+	}
+	(void)i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_PREPARE);
 
 	/* Pre-queue two silent TX blocks so the shared clock starts cleanly. */
 	for (uint32_t i = 0; i < 2U; i++) {
@@ -619,9 +621,9 @@ void audio_loopback(void)
 		}
 	}
 
-	ret = i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_START);
+	ret = audio_stream_start(i2s_dev, I2S_DIR_BOTH, codec_dev, AUDIO_DAI_DIR_TXRX);
 	if (ret < 0) {
-		LOG_ERR("i2s_trigger(BOTH START) failed (%d)", ret);
+		LOG_ERR("loopback start failed (%d)", ret);
 		goto stop;
 	}
 
@@ -659,16 +661,25 @@ void audio_loopback(void)
 		}
 	}
 
-	(void)i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_DRAIN);
 	printk("MIC loopback done: peak rms=%u\n", mic_rms_peak);
 
 stop:
 	if (gpio_pin_set_dt(&amp_gpio, 0) < 0) {
 		LOG_ERR("amp OFF failed; speaker may remain enabled");
 	}
-	/* Flush both directions back to READY so the next run starts clean. */
-	(void)i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_DROP);
-	audio_codec_stop_output(codec_dev);
+	ret = audio_stream_stop(i2s_dev, I2S_DIR_BOTH, codec_dev, AUDIO_DAI_DIR_TXRX);
+	if (ret < 0) {
+		LOG_ERR("loopback stop failed (%d)", ret);
+	}
+}
+
+void audio_loopback(void)
+{
+	if (k_mutex_lock(&audio_session_lock, K_NO_WAIT) < 0) {
+		return;
+	}
+	audio_loopback_session();
+	k_mutex_unlock(&audio_session_lock);
 }
 
 /*
@@ -721,20 +732,30 @@ static void meter_session(void)
 {
 	uint16_t wpeak = 0U;
 	uint32_t wc = 0U;
+	int ret;
 
 	if (!audio_slab_ok("mic meter")) {
 		return;
 	}
 
 	/* Start ONE full-duplex session (amp stays OFF for capture). */
-	(void)i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_DROP);
-	audio_codec_start_output(codec_dev);
-	if (loop_tx(zero_block) < 0 || loop_tx(zero_block) < 0 ||
-	    i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_START) < 0) {
-		(void)i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_DROP);
-		audio_codec_stop_output(codec_dev);
-		k_msleep(50);
+	ret = audio_stream_stop(i2s_dev, I2S_DIR_BOTH, codec_dev, AUDIO_DAI_DIR_RX);
+	if (ret < 0) {
+		LOG_ERR("meter reset failed (%d)", ret);
 		return;
+	}
+	(void)i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_PREPARE);
+	ret = loop_tx(zero_block);
+	if (ret == 0) {
+		ret = loop_tx(zero_block);
+	}
+	if (ret == 0) {
+		ret = audio_stream_start(i2s_dev, I2S_DIR_BOTH, codec_dev, AUDIO_DAI_DIR_RX);
+	}
+	if (ret < 0) {
+		LOG_ERR("meter start failed (%d)", ret);
+		k_msleep(50);
+		goto stop;
 	}
 
 	/* Stream while still wanted. TX must keep feeding silence or the shared
@@ -768,11 +789,12 @@ static void meter_session(void)
 		}
 	}
 
-	/* Stop: DROP only (skip DRAIN so a wedged clock can't hang), mute the
-	 * DAC, and clear the level for the next visit.
-	 */
-	(void)i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_DROP);
-	audio_codec_stop_output(codec_dev);
+stop:
+	/* TX only carries clocks here; mute the ADC before dropping both streams. */
+	ret = audio_stream_stop(i2s_dev, I2S_DIR_BOTH, codec_dev, AUDIO_DAI_DIR_RX);
+	if (ret < 0) {
+		LOG_ERR("meter stop failed (%d)", ret);
+	}
 	mic_rms_peak = 0U;
 }
 
@@ -852,15 +874,28 @@ static void do_record(void)
 
 	while (rec_samples < AUDIO_REC_SAMPLES && !rec_abort && empty < 3U) {
 		uint32_t before = rec_samples;
+		int ret;
 
-		(void)i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_DROP);
+		ret = audio_stream_stop(i2s_dev, I2S_DIR_BOTH, codec_dev, AUDIO_DAI_DIR_RX);
+		if (ret < 0) {
+			LOG_ERR("record reset failed (%d)", ret);
+			break;
+		}
 		(void)i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_PREPARE);
-		audio_codec_start_output(codec_dev);
-		if (loop_tx(zero_block) < 0 || loop_tx(zero_block) < 0 ||
-		    i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_START) < 0) {
-			(void)i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_DROP);
-			audio_codec_stop_output(codec_dev);
-			LOG_ERR("record: I2S start failed");
+		ret = loop_tx(zero_block);
+		if (ret == 0) {
+			ret = loop_tx(zero_block);
+		}
+		if (ret == 0) {
+			ret = audio_stream_start(i2s_dev, I2S_DIR_BOTH, codec_dev,
+					 AUDIO_DAI_DIR_RX);
+		}
+		if (ret < 0) {
+			LOG_ERR("record start failed (%d)", ret);
+			ret = audio_stream_stop(i2s_dev, I2S_DIR_BOTH, codec_dev, AUDIO_DAI_DIR_RX);
+			if (ret < 0) {
+				LOG_ERR("record stop failed (%d)", ret);
+			}
 			break;
 		}
 
@@ -916,8 +951,11 @@ static void do_record(void)
 			rec_samples += frames;
 		}
 
-		(void)i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_DROP);
-		audio_codec_stop_output(codec_dev);
+		ret = audio_stream_stop(i2s_dev, I2S_DIR_BOTH, codec_dev, AUDIO_DAI_DIR_RX);
+		if (ret < 0) {
+			LOG_ERR("record stop failed (%d)", ret);
+			break;
+		}
 
 		if (rec_samples < AUDIO_REC_SAMPLES && !rec_abort) {
 			restarts++;
@@ -953,10 +991,12 @@ static void do_play(void)
 	 * self-test. (Full-duplex playback under-ran at ~256 ms: the RX read stalled
 	 * TX.)
 	 */
-	(void)i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_DROP);
-	(void)i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_PREPARE);
-	audio_codec_start_output(codec_dev);
-
+	ret = audio_stream_stop(i2s_dev, I2S_DIR_TX, codec_dev, AUDIO_DAI_DIR_TX);
+	if (ret < 0) {
+		LOG_ERR("play reset failed (%d)", ret);
+		goto stop;
+	}
+	(void)i2s_trigger(i2s_dev, I2S_DIR_TX, I2S_TRIGGER_PREPARE);
 	for (int i = 0; i < 2; i++) {
 		ret = loop_tx(zero_block);
 		if (ret < 0) {
@@ -965,9 +1005,9 @@ static void do_play(void)
 		}
 	}
 
-	ret = i2s_trigger(i2s_dev, I2S_DIR_TX, I2S_TRIGGER_START);
+	ret = audio_stream_start(i2s_dev, I2S_DIR_TX, codec_dev, AUDIO_DAI_DIR_TX);
 	if (ret < 0) {
-		LOG_ERR("play I2S start failed (%d)", ret);
+		LOG_ERR("play start failed (%d)", ret);
 		goto stop;
 	}
 
@@ -1001,8 +1041,10 @@ stop:
 	if (gpio_pin_set_dt(&amp_gpio, 0) < 0) {
 		LOG_ERR("amp OFF failed; speaker may remain enabled");
 	}
-	audio_codec_stop_output(codec_dev);
-	(void)i2s_trigger(i2s_dev, I2S_DIR_TX, I2S_TRIGGER_DROP);
+	ret = audio_stream_stop(i2s_dev, I2S_DIR_TX, codec_dev, AUDIO_DAI_DIR_TX);
+	if (ret < 0) {
+		LOG_ERR("play stop failed (%d)", ret);
+	}
 	rec_state = AUDIO_REC_REVIEW;
 	printk("PLAY done\n");
 }
@@ -1038,16 +1080,28 @@ static void audio_capture_thread(void *p1, void *p2, void *p3)
 		 */
 		cmd = (uint8_t)atomic_set(&rec_cmd, REC_CMD_NONE);
 		if (cmd == REC_CMD_RECORD) {
-			do_record();
+			k_mutex_lock(&audio_session_lock, K_FOREVER);
+			if (ready) {
+				do_record();
+			}
+			k_mutex_unlock(&audio_session_lock);
 			continue;
 		}
 		if (cmd == REC_CMD_PLAY) {
-			do_play();
+			k_mutex_lock(&audio_session_lock, K_FOREVER);
+			if (ready) {
+				do_play();
+			}
+			k_mutex_unlock(&audio_session_lock);
 			continue;
 		}
 
 		if (capture_on) {
-			meter_session();
+			k_mutex_lock(&audio_session_lock, K_FOREVER);
+			if (ready && capture_on) {
+				meter_session();
+			}
+			k_mutex_unlock(&audio_session_lock);
 			continue;
 		}
 
@@ -1265,11 +1319,16 @@ static int sweep_io(size_t *frames)
  * failing rate poisons every rate after it, and the results stop being
  * independent.
  */
-static void sweep_reset_i2s(void)
+static int sweep_reset_i2s(void)
 {
-	(void)i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_DROP);
+	int ret = audio_stream_stop(i2s_dev, I2S_DIR_BOTH, codec_dev, AUDIO_DAI_DIR_TXRX);
+
 	(void)i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_PREPARE);
 	(void)i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_DROP);
+	if (ret < 0) {
+		LOG_ERR("sweep stop failed (%d)", ret);
+	}
+	return ret;
 }
 
 static int sweep_one(uint32_t rate)
@@ -1305,7 +1364,10 @@ static int sweep_one(uint32_t rate)
 	       k_mem_slab_num_free_get(&tx_slab), k_mem_slab_num_free_get(&rx_slab));
 
 	SWEEP_STEP(rate, "reset");
-	sweep_reset_i2s();
+	ret = sweep_reset_i2s();
+	if (ret < 0) {
+		return ret;
+	}
 
 	printk("  sweep.%u: slab post-reset tx=%u rx=%u  (of %u)\n", (unsigned int)rate,
 	       k_mem_slab_num_free_get(&tx_slab), k_mem_slab_num_free_get(&rx_slab),
@@ -1387,17 +1449,9 @@ static int sweep_one(uint32_t rate)
 	}
 
 	SWEEP_STEP(rate, "start");
-	ret = i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_START);
+	ret = audio_stream_start(i2s_dev, I2S_DIR_BOTH, codec_dev, AUDIO_DAI_DIR_RX);
 	if (ret < 0) {
-		printk("SWEEP %-6u FAIL i2s_trigger(START)=%d\n", rate, ret);
-		sweep_reset_i2s();
-		return ret;
-	}
-
-	/* configure() no longer opens the mic, and a muted ADC reads zero at every rate. */
-	ret = audio_codec_start(codec_dev, AUDIO_DAI_DIR_RX);
-	if (ret < 0) {
-		printk("SWEEP %-6u FAIL audio_codec_start(RX)=%d\n", rate, ret);
+		printk("SWEEP %-6u FAIL stream start=%d\n", rate, ret);
 		goto stop;
 	}
 
@@ -1458,11 +1512,15 @@ static int sweep_one(uint32_t rate)
 
 	/*
 	 * Unmute the DAC now -- AFTER the silence baseline above, so it stays clean. configure()
-	 * leaves the DAC muted (start_output() is the first unmute, since the 2026-07 lifecycle
+	 * leaves the DAC muted (start(TX) is the first unmute, since the 2026-07 lifecycle
 	 * split), so the tone below and the amplifier would otherwise drive silence. The next
 	 * rate's configure() re-mutes it, so each baseline is measured muted.
 	 */
-	audio_codec_start_output(codec_dev);
+	ret = audio_codec_start(codec_dev, AUDIO_DAI_DIR_TX);
+	if (ret < 0) {
+		printk("SWEEP %-6u FAIL codec start(TX)=%d\n", rate, ret);
+		goto stop;
+	}
 
 	SWEEP_STEP(rate, "amp");
 	/* The clocks are already running, so raising the amplifier here cannot pop. */
@@ -1593,7 +1651,13 @@ static int sweep_one(uint32_t rate)
 stop:
 	SWEEP_STEP(rate, "stop");
 	(void)gpio_pin_set_dt(&amp_gpio, 0);
-	sweep_reset_i2s();
+	{
+		int stop_ret = sweep_reset_i2s();
+
+		if (ret == 0) {
+			ret = stop_ret;
+		}
+	}
 
 	/*
 	 * Print the line even when a phase died. The first HW-019 run threw away the
@@ -1636,7 +1700,10 @@ static int sweep_measure_rate(uint32_t want)
 	size_t frames = 0U;
 	int ret;
 
-	sweep_reset_i2s();
+	ret = sweep_reset_i2s();
+	if (ret < 0) {
+		return ret;
+	}
 
 	for (int i = 0; i < 2; i++) {
 		ret = i2s_buf_write(i2s_dev, tone_block, BLOCK_SIZE);
@@ -1645,6 +1712,7 @@ static int sweep_measure_rate(uint32_t want)
 		}
 	}
 
+	/* Clock measurement only: both codec directions stay muted. */
 	ret = i2s_trigger(i2s_dev, I2S_DIR_BOTH, I2S_TRIGGER_START);
 	if (ret < 0) {
 		goto stop;
@@ -1686,7 +1754,13 @@ static int sweep_measure_rate(uint32_t want)
 	ret = 0;
 
 stop:
-	sweep_reset_i2s();
+	{
+		int stop_ret = sweep_reset_i2s();
+
+		if (ret == 0) {
+			ret = stop_ret;
+		}
+	}
 	return ret;
 }
 
@@ -1761,7 +1835,7 @@ static int sweep_one_route(const char *name, audio_route_t route, unsigned int i
 	return bad ? -EIO : 0;
 }
 
-int audio_rate_sweep(void)
+static int audio_rate_sweep_session(void)
 {
 	unsigned int route_bad = 0U;
 	unsigned int bad = 0U;
@@ -1772,10 +1846,7 @@ int audio_rate_sweep(void)
 		return -ENODEV;
 	}
 
-	/*
-	 * Park the capture thread. It only touches I2S while `ready` is set, so
-	 * clearing it and letting one poll interval elapse leaves the bus to us.
-	 */
+	/* The session mutex excludes capture; keep it parked until restoration. */
 	ready = false;
 	k_msleep(100);
 
@@ -1871,6 +1942,18 @@ int audio_rate_sweep(void)
 	       (unsigned int)ARRAY_SIZE(sweep_rates), (unsigned int)AUDIO_SAMPLE_RATE);
 
 	return 0;
+}
+
+int audio_rate_sweep(void)
+{
+	int ret = k_mutex_lock(&audio_session_lock, K_NO_WAIT);
+
+	if (ret < 0) {
+		return ret;
+	}
+	ret = audio_rate_sweep_session();
+	k_mutex_unlock(&audio_session_lock);
+	return ret;
 }
 
 #endif /* CONFIG_APP_AUDIO_RATE_SWEEP */
@@ -2043,7 +2126,7 @@ static int stress_io(void)
 	return i2s_buf_read(i2s_dev, stress_rx, &sz);
 }
 
-int audio_i2s_stress(void)
+static int audio_i2s_stress_session(void)
 {
 	unsigned int exhausted_at = 0U;
 	unsigned int corrupt_at = 0U;
@@ -2060,6 +2143,11 @@ int audio_i2s_stress(void)
 	if (!ready) {
 		printk("STRESS skipped: audio not ready\n");
 		return -ENODEV;
+	}
+	/* This test exercises I2S/DMA only; keep both codec directions muted. */
+	ret = audio_codec_stop(codec_dev, AUDIO_DAI_DIR_TXRX);
+	if (ret < 0) {
+		return ret;
 	}
 
 #ifdef CONFIG_APP_I2S_DMA_PARK_STATS
@@ -2088,7 +2176,7 @@ int audio_i2s_stress(void)
 	dma_esp32_park_timeouts = 0U;
 #endif
 
-	/* Park the capture thread; it only touches I2S while `ready` is set. */
+	/* The session mutex excludes capture; keep it parked until restoration. */
 	ready = false;
 	k_msleep(100);
 
@@ -2521,6 +2609,18 @@ restore:
 	       (unsigned int)BLOCK_COUNT, (unsigned int)BLOCK_COUNT);
 
 	return 0;
+}
+
+int audio_i2s_stress(void)
+{
+	int ret = k_mutex_lock(&audio_session_lock, K_NO_WAIT);
+
+	if (ret < 0) {
+		return ret;
+	}
+	ret = audio_i2s_stress_session();
+	k_mutex_unlock(&audio_session_lock);
+	return ret;
 }
 
 #endif /* CONFIG_APP_I2S_STRESS */
