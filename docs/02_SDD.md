@@ -1,5 +1,16 @@
 # Software Design Document — M5StickS3 Zephyr Enablement
 
+## Upstream publication gates (2026-11-28)
+
+Gate scripts must refuse to report a clean result when GitHub data, JSON
+parsing, or fork-ref discovery fails. Read every comment and review page,
+check the PR head before and after the vote probe, and preserve individual
+approvals even when the aggregate verdict still requires more reviews.
+An explicit approval-dismissal override must not bypass a failed probe.
+
+GitHub metadata and local Git probes are read-only. `verify.sh` runs the
+real scripts against isolated command fixtures without upstream access.
+
 ## Upstream tracking maintenance (2026-11-28)
 
 Use the upstream StickS3 board and the existing M5PM1 and pulse_io drivers as
