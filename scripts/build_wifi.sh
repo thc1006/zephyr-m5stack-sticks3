@@ -28,7 +28,6 @@ fi
 # shellcheck disable=SC1091
 source "$WORKSPACE_DIR/.venv/bin/activate"
 cd "$WORKSPACE_DIR"
-export BOARD_ROOT="$REPO_ROOT"
 # Build the repo in as an out-of-tree module so its drivers/ + dts/bindings/
 # (the M5PM1 MFD/ADC/GPIO regulator the board's LCD rail needs) are compiled.
 export ZEPHYR_EXTRA_MODULES="$REPO_ROOT"

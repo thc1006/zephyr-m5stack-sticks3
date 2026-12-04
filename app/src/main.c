@@ -39,13 +39,12 @@ BUILD_ASSERT(!(IS_ENABLED(CONFIG_WIFI) && IS_ENABLED(CONFIG_BT)),
 	     "overlay-wifi.conf OR overlay-ble.conf, not both.");
 
 /*
- * Octal PSRAM and Wi-Fi cannot coexist on the R8 silicon (enabling SPIRAM
- * breaks the Wi-Fi driver: empty scan / OOM). CONFIG_APP_PSRAM depends on
- * !APP_WIFI, but the SPIRAM/Wi-Fi stack Kconfigs come from the overlays, so
- * guard at the stack level too.
+ * This project has not validated octal PSRAM together with Wi-Fi. Keep that
+ * unsupported combination disabled, as documented by CONFIG_APP_PSRAM. The
+ * stack Kconfigs also come from overlays, so guard at the stack level too.
  */
 BUILD_ASSERT(!(IS_ENABLED(CONFIG_ESP_SPIRAM) && IS_ENABLED(CONFIG_WIFI)),
-	     "Octal PSRAM and Wi-Fi cannot coexist on the R8 silicon; build with "
+	     "Octal PSRAM with Wi-Fi is unsupported by this project; build with "
 	     "overlay-psram.conf OR overlay-wifi.conf, not both.");
 
 #define LOOP_MS 1000

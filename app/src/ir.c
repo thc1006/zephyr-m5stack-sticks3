@@ -19,7 +19,7 @@ static void ir_rx_suspend(void);
 static void ir_rx_resume(void);
 
 /*
- * IR on stock peripherals (Zephyr 4.4 has no ESP32 RMT driver).
+ * This app uses LEDC and GPIO edges; pulse_io/RMT integration is tracked in #9.
  *
  * TX (G46): the LEDC PWM generates a ~38 kHz carrier; the NEC envelope is made
  * by gating the carrier duty between ~1/3 (mark) and 0 (space) with k_busy_wait

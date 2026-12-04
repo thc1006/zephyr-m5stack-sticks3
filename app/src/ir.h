@@ -8,12 +8,12 @@
 /*
  * IR (NEC) transmit + receive, gated behind CONFIG_APP_IR. When the option is
  * off these functions are not declared and the source is not compiled, so the
- * default build is unchanged. Zephyr 4.4 has no ESP32 RMT driver, so TX uses the
- * LEDC carrier (G46) and RX uses MCPWM input capture (G42).
+ * default build is unchanged. TX uses the LEDC carrier (G46) and RX uses GPIO
+ * edge interrupts (G42). pulse_io/RMT integration is tracked in #9.
  */
 #ifdef CONFIG_APP_IR
 
-/* Bring up the IR TX carrier (LEDC) and RX capture (MCPWM). 0 on success. */
+/* Bring up the IR TX carrier (LEDC) and RX GPIO callback. 0 on success. */
 int ir_init(void);
 
 /* True once ir_init() has succeeded and IR is usable. */

@@ -93,12 +93,13 @@ The DTS should describe:
   using the `sitronix,st7789v` driver. The current Zephyr ST7789V binding
   requires a MIPI-DBI parent and `mipi-mode`/`ram-param`/`rgb-param`, so the
   obsolete direct-SPI form from the v0.1 scaffold is not used.
-- I2C0 bus on G47 (SDA) / G48 (SCL) with BMI270 at 0x68. M5PM1 (0x6e) and
-  ES8311 (0x18) remain roadmap items: M5PM1 has no upstream driver and ES8311
-  audio is out of scope for v0.1.
+- I2C0 bus on G47 (SDA) / G48 (SCL) with BMI270 at 0x68. The app overlay adds
+  M5PM1 (0x6e), using the upstream MFD/GPIO/ADC drivers, and ES8311 (0x18),
+  using the project codec module. Charge/status integration remains pending;
+  see [the current upstream plan](07_UPSTREAM_PLAN.md).
 - I2S (ES8311 audio) is enabled as of v0.6. IR uses the IR TX LED (G46) and the
-  IR receiver (G42); since Zephyr 4.4 has no ESP32 RMT driver, IR is brought up
-  via the LEDC PWM carrier (TX) and MCPWM input capture (RX), not RMT (v0.7).
+  IR receiver (G42), using LEDC PWM for TX and GPIO edges for RX. Integration
+  with upstream pulse_io/RMT remains pending (issue #9).
 
 Peripherals are enabled incrementally per milestone: boot/console + buttons +
 BMI270 first; LCD and experimental peripherals are added in their own steps.
@@ -365,8 +366,9 @@ Optional consumer-IR (NEC) over the on-board IR TX LED (G46) and IR receiver
 (G42), kept off the default build (`app/src/ir.c` compiled only with
 `overlay-ir.conf`; all code under `#ifdef CONFIG_APP_IR`). Uses no binary blobs.
 
-Zephyr 4.4 has no ESP32 RMT driver and no consumer-IR subsystem, so IR is built
-on stock PWM drivers:
+The current app uses LEDC and GPIO edges. Upstream pulse_io/RMT support is
+described in [the upstream plan](07_UPSTREAM_PLAN.md#ir-and-rmt); issue #9
+tracks its integration. The existing implementation is:
 
 - TX: the ESP32-S3 **LEDC** PWM (`espressif,esp32-ledc`, `&ledc0` channel on
   G46) generates the ~38 kHz carrier (APB 80 MHz / 11-bit ≈ 37.9 kHz, ~33%
@@ -449,6 +451,17 @@ main.c. Needs the `hal_espressif` blob (already fetched for BLE).
   (24 APs deduped/sorted; associated to a WPA2-PSK AP and obtained a DHCP lease).
   See TDD HW-014/HW-015.
 
+## Build-helper and feature-status corrections (2026-12-04)
+
+All build helpers must use the upstream StickS3 board and
+`ZEPHYR_EXTRA_MODULES`, without setting a local board root. The Wi-Fi and demo
+helpers must follow the default helper's board discovery.
+
+Keep the existing PSRAM/Wi-Fi combination guard, describing it as unsupported
+and unvalidated by this project rather than a proven silicon limitation.
+Describe IR's current TX/RX path as LEDC plus GPIO edges; upstream RMT support
+and its pending app integration are separate from that implementation.
+
 ## 5. Non-goals for v0.1
 
 - Full ES8311 audio driver upstreaming.
@@ -496,7 +509,7 @@ main.c. Needs the `hal_espressif` blob (already fetched for BLE).
 
 ### v0.7 — IR (NEC) TX + RX
 
-- IR transmit via the LEDC carrier (G46) + receive via MCPWM capture (G42), gated
+- IR transmit via the LEDC carrier (G46) + receive via GPIO edges (G42), gated
   `CONFIG_APP_IR`; NEC encode/decode unit-tested; TX→RX loopback self-test on HW.
 
 ### v0.8 — Wi-Fi station (scan + connect + DHCP)
