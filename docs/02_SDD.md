@@ -21,6 +21,9 @@
 - Native tests and firmware builds establish software behavior only. Issue #11
   remains open until an external device is detected on a physical StickS3 with
   build, flash, serial and photo/video evidence.
+- CI artifacts must retain the generated `.config` alongside linker maps and
+  test logs. Uploads include hidden files from the dedicated build-output
+  directories so configuration evidence survives container removal.
 
 ## Upstream publication gates (2026-11-28)
 

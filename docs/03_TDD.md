@@ -16,6 +16,12 @@ StickS3 configurations against CI's pinned Zephyr revision. Inspect generated
 devicetree for the separate I2C1 controller, SDA9/SCL10 and 100 kHz. Add the
 Grove configuration to the firmware CI matrix and run `bash verify.sh`.
 
+Download the firmware and Twister artifacts from the new CI run. Check that
+the Grove firmware `.config` contains `CONFIG_APP_GROVE=y` and
+`CONFIG_I2C_ESP32=y`, alongside its linker map. Confirm that Twister's generated
+`.config` files are retained too. A successful upload without these hidden
+files does not satisfy configuration-evidence retention.
+
 HW-035 (pending): use a known compatible external I2C device with documented
 power and pull-ups. Record its expected address, supply and wiring; enter the
 GROVE page and capture matching serial/LCD results. Repeat with the device

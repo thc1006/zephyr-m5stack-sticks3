@@ -128,6 +128,7 @@ jobs:
         with:
           name: build-${{ matrix.name }}
           path: build-artifacts
+          include-hidden-files: true # Keep the generated .config.
           retention-days: 14
           if-no-files-found: warn
 
@@ -194,6 +195,7 @@ jobs:
         with:
           name: twister-out
           path: twister-artifacts
+          include-hidden-files: true # Keep each test's generated .config.
           retention-days: 14
           # error, not warn: twister always writes an outdir, so "no files" means the
           # evidence chain broke and the job must say so instead of going green.
@@ -277,6 +279,7 @@ jobs:
         with:
           name: upstream-main-build
           path: upstream-artifacts
+          include-hidden-files: true # Keep the generated build configuration.
           retention-days: 14
           if-no-files-found: error
 
