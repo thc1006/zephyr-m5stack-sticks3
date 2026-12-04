@@ -12,7 +12,7 @@
 #
 #   west blobs fetch hal_espressif
 #
-# The default build (scripts/build_m5sticks3.sh) deliberately omits both
+# The default build (scripts/build_m5sticks3.sh) deliberately omits the feature
 # overlays so it stays blob-free and CI-green; only this demo build requires the
 # blob. Audio adds the codec/I2S/DMA stack but no blob of its own.
 
@@ -30,7 +30,6 @@ fi
 # shellcheck disable=SC1091
 source "$WORKSPACE_DIR/.venv/bin/activate"
 cd "$WORKSPACE_DIR"
-export BOARD_ROOT="$REPO_ROOT"
 # Build the repo in as an out-of-tree module so its drivers/ + dts/bindings/
 # (the M5PM1 MFD/ADC/GPIO + the ES8311 codec) are compiled.
 export ZEPHYR_EXTRA_MODULES="$REPO_ROOT"

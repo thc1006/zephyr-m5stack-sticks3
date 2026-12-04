@@ -255,9 +255,10 @@
 };
 
 /*
- * IR NEC. Zephyr has no ESP32 RMT driver, so TX (G46) is a LEDC ~38 kHz carrier
- * gated by a software envelope and RX (G42) is a plain GPIO edge interrupt; the
- * MCPWM capture path drops edges during the burst. Inert without CONFIG_PWM.
+ * Current IR NEC path: TX (G46) is a LEDC ~38 kHz carrier gated by a software
+ * envelope; RX (G42) uses GPIO edges because the tested MCPWM capture path
+ * dropped burst edges. pulse_io/RMT integration is tracked in #9.
+ * Inert without CONFIG_PWM.
  */
 &ledc0 {
 	status = "okay";

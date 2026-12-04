@@ -41,6 +41,18 @@ leaves RX muted, then check RX start/stop ordering, direction isolation and
 rollback on I2S/codec start errors. Trace all app cleanup paths, including
 the rate sweep, for codec stop before transport DROP or DRAIN.
 
+## Build-helper and feature-status corrections (2026-12-04)
+
+Run the Wi-Fi and demo helpers with a temporary workspace and a recording
+`west` command. Check their board target, extra-module path and overlay
+arguments, and verify that neither helper sets `BOARD_ROOT`. Exercise both
+the default and overridden board arguments without real Wi-Fi credentials.
+
+Inspect IR's active source for LEDC TX and GPIO-edge RX, retain the PSRAM/Wi-Fi
+guard expression, and check its wording against the existing Kconfig policy.
+Build the default firmware and run `bash verify.sh`. These checks establish
+helper arguments and compilation, not radio coexistence or IR hardware behavior.
+
 ## Testing philosophy
 
 Embedded board-port TDD is not only unit testing. It combines:
@@ -186,8 +198,8 @@ Covers `nec_encode()` (LSB-first addr/~addr/cmd/~cmd framing) and `nec_decode()`
 fed synthetic mark/space duration vectors: an ideal frame, a jittered-but-in-
 tolerance frame, a frame with a bad leader, one with a bad address/command
 checksum, and a repeat frame. Decode must accept the valid ones and reject the
-invalid ones. This is logic-verified; the carrier timing and the MCPWM capture
-path are validated on hardware (HW-005).
+invalid ones. These are logic tests; the separate LEDC/GPIO-edge hardware
+record is HW-005. They do not validate the rejected MCPWM capture path.
 
 ### Wi-Fi station logic
 
@@ -287,9 +299,8 @@ Pass criteria:
 
 ### HW-005 IR (NEC TX + RX)
 
-IR is implemented on stock PWM drivers, not RMT (Zephyr 4.4 has no ESP32 RMT
-driver): TX via the LEDC carrier on G46, RX via MCPWM input capture on G42, with
-NEC encode/decode in `app/src/nec.c` (unit-tested, see "IR NEC encode/decode").
+IR uses the LEDC carrier on G46 for TX and GPIO edge interrupts on G42 for RX,
+with NEC encode/decode in `app/src/nec.c` (unit-tested, see "IR NEC encode/decode").
 Gated `CONFIG_APP_IR`.
 
 Pass criteria:
