@@ -29,6 +29,9 @@ enum app_page {
 #ifdef CONFIG_APP_WIFI
 	PAGE_WIFI,
 #endif
+#ifdef CONFIG_APP_GROVE
+	PAGE_GROVE,
+#endif
 	PAGE_DIAG,
 	PAGE_COUNT,
 };

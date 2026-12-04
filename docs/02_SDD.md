@@ -1,5 +1,27 @@
 # Software Design Document — M5StickS3 Zephyr Enablement
 
+## Grove Port.A integration (2026-12-04, issue #11)
+
+- `CONFIG_APP_GROVE` defaults to off. Its configuration and devicetree overlays
+  enable I2C1 at 100 kHz, separate from the internal I2C0 bus. The external
+  default is SDA GPIO9 / SCL GPIO10, following the
+  [M5Unified StickS3 pin table](https://github.com/m5stack/M5Unified/blob/fb20bf98cf73416bf15e004cd4b2237972900f7d/src/M5Unified.inl#L98-L104).
+  The connector is programmable; these are software-selected roles.
+- Entering the GROVE page requests one scan. A dedicated thread probes only
+  non-reserved 7-bit addresses (0x08–0x77) with address-only writes, without
+  register payloads. It does not run in an input callback or the UI thread.
+  A concurrent request returns `-EBUSY`; a missing controller returns `-ENODEV`.
+- A mutex protects complete result snapshots. Each new request clears old
+  addresses. ACKs are sorted by address; NACK-like `-EIO`/`-ENXIO` results are
+  skipped, and other errors stop the scan and preserve partial results with
+  their error code. An ACK identifies an address, not a device model.
+- The page shows the count and a bounded address preview; serial logs retain
+  every ACK and any scan error. Leaving and re-entering requests another scan.
+  No connector power, charger or PMIC settings are changed.
+- Native tests and firmware builds establish software behavior only. Issue #11
+  remains open until an external device is detected on a physical StickS3 with
+  build, flash, serial and photo/video evidence.
+
 ## Upstream publication gates (2026-11-28)
 
 Gate scripts must refuse to report a clean result when GitHub data, JSON

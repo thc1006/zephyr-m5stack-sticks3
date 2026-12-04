@@ -1,5 +1,28 @@
 # Test-Driven Development Plan
 
+## Grove Port.A integration (2026-12-04, issue #11)
+
+Before implementing the scanner, define native_sim coverage of the actual
+worker and Zephyr I2C API with an emulated bus: visit every address from 0x08
+through 0x77 once, send no payload, skip reserved addresses, collect sparse
+ACKs and all 112 ACKs without truncation, and distinguish an empty result from
+a scan aborted by a controller error. Check `-EIO` and `-ENXIO` NACK handling.
+Pause a transfer to verify that a second request returns `-EBUSY` while a
+snapshot stays available; after completion, retry and check stale results are
+cleared. Test timeout, busy-bus and unsupported-operation failures.
+
+Run these tests on 32-bit and 64-bit native_sim; build the default and Grove
+StickS3 configurations against CI's pinned Zephyr revision. Inspect generated
+devicetree for the separate I2C1 controller, SDA9/SCL10 and 100 kHz. Add the
+Grove configuration to the firmware CI matrix and run `bash verify.sh`.
+
+HW-035 (pending): use a known compatible external I2C device with documented
+power and pull-ups. Record its expected address, supply and wiring; enter the
+GROVE page and capture matching serial/LCD results. Repeat with the device
+disconnected and confirm navigation remains responsive. Save build, flash,
+serial and photo/video evidence under `evidence/`. Host tests cannot pass this
+hardware acceptance test or close issue #11.
+
 ## Upstream publication gate regression tests (2026-11-28)
 
 Before changing the scripts, reproduce the false-clean paths with the

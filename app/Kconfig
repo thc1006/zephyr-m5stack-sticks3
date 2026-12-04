@@ -239,4 +239,15 @@ config APP_PSRAM
 	  Off by default (the standard build does not use PSRAM and boots without
 	  it); enable via -DEXTRA_CONF_FILE=overlay-psram.conf. Uses no binary blobs.
 
+config APP_GROVE
+	bool "Grove Port.A address scan"
+	default n
+	depends on I2C
+	help
+	  Add a GROVE page which scans the external I2C bus on page entry.
+	  Use overlay-grove.conf together with overlay-grove.overlay to select
+	  I2C1, SDA GPIO9 / SCL GPIO10 at 100 kHz. Address-only probes do not
+	  identify device models. Connector power is not changed. External
+	  device operation still needs board validation (issue #11).
+
 source "Kconfig.zephyr"

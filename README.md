@@ -50,6 +50,7 @@ regulator*, *ST7789P3 Zephyr display*.
 | LCD/audio/IR power | M5PM1 PMIC | I²C `0x6e`, rail via PYG2 (L3B) | runtime-verified (LCD rail) |
 | Audio codec | ES8311 | I²C `0x18` + I²S | historical audio evidence; synchronized codec needs board validation |
 | IR TX/RX | — | G46 TX (LEDC) / G42 RX (GPIO) | historical NEC evidence; RMT integration pending |
+| Grove Port.A | external I²C, optional | SDA G9 / SCL G10, I2C1 | software integration; external-device board validation pending |
 
 ## Quick start
 
@@ -79,6 +80,10 @@ On Windows, flash/monitor from the host — the ESP32-S3 USB-Serial/JTAG needs
 The project carries app integration, build helpers and captured board evidence.
 It depends on upstream ESP32-S3 and M5PM1 support. The remaining contribution
 work is listed in [the upstream plan](docs/07_UPSTREAM_PLAN.md).
+
+The optional [Grove Port.A scanner](docs/18_GROVE_PORT_A.md) adds an external
+I²C page. Build it with `bash scripts/build_grove.sh`; the default image keeps
+it disabled. Issue #11 still needs an external-device run with hardware evidence.
 
 ## Evidence & honesty rule
 

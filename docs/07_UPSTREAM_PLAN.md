@@ -71,7 +71,9 @@ a generic decoder subsystem remain separate work.
 ## Other board work
 
 - [Grove Port.A](https://github.com/thc1006/zephyr-m5stack-sticks3/issues/11)
-  still needs schematic-derived pin configuration and an external-device run.
+  now has an optional I2C1 scanner using the vendor's SDA9/SCL10 default;
+  [configuration and limits](18_GROVE_PORT_A.md) are documented. An
+  external-device board run with captured evidence remains pending.
 - [Low-power modes](https://github.com/thc1006/zephyr-m5stack-sticks3/issues/12)
   need measured current reduction and verified wake behavior.
 - Recheck upstream Wi-Fi support before changing the board. Keep runtime
