@@ -15,6 +15,9 @@
 #ifdef CONFIG_APP_WIFI
 #include "wifi_glue.h"
 #endif
+#ifdef CONFIG_APP_GROVE
+#include "grove.h"
+#endif
 
 #include <stdio.h>
 
@@ -75,6 +78,10 @@ static const char *page_name(enum app_page page)
 #ifdef CONFIG_APP_WIFI
 	case PAGE_WIFI:
 		return "Wi-Fi";
+#endif
+#ifdef CONFIG_APP_GROVE
+	case PAGE_GROVE:
+		return "GROVE";
 #endif
 	case PAGE_DIAG:
 		return "DIAG";
@@ -379,6 +386,51 @@ static void render_wifi_body(const struct app_status *s)
 }
 #endif /* CONFIG_APP_WIFI */
 
+#ifdef CONFIG_APP_GROVE
+static void grove_line(uint16_t row, const char *text)
+{
+	gfx_fill_rect(0, body_line_y(row), gfx_width(), gfx_font_h(), HOME_BG);
+	gfx_draw_text(MARGIN_X, body_line_y(row), HOME_FG, HOME_BG, text);
+}
+
+static void render_grove_body(void)
+{
+	struct grove_result result;
+	char line[24];
+
+	grove_snapshot(&result);
+	if (result.scanning) {
+		snprintf(line, sizeof(line), "Scanning...");
+	} else if (result.error) {
+		snprintf(line, sizeof(line), "Error %d", result.error);
+	} else {
+		snprintf(line, sizeof(line), "%s", result.probed ? "Scan done" : "Idle");
+	}
+	grove_line(0, line);
+	grove_line(1, "SDA9 SCL10");
+	snprintf(line, sizeof(line), "%u ACK(s)", result.count);
+	grove_line(2, line);
+	for (uint16_t row = 0; row < 2; row++) {
+		size_t used = 0;
+
+		line[0] = '\0';
+		for (size_t col = 0; col < 4 && row * 4 + col < result.count; col++) {
+			used += snprintf(line + used, sizeof(line) - used, "%02x ",
+					 result.addresses[row * 4 + col]);
+		}
+		grove_line(3 + row, line);
+	}
+	if (result.count > 8) {
+		snprintf(line, sizeof(line), "+%u in log", result.count - 8);
+	} else {
+		snprintf(line, sizeof(line), "%s",
+			 result.probed && !result.count ? "Check wiring" : "");
+	}
+	grove_line(5, line);
+	grove_line(6, "Reenter: scan");
+}
+#endif /* CONFIG_APP_GROVE */
+
 void ui_init(void)
 {
 	if (gfx_init()) {
@@ -475,6 +527,15 @@ void ui_render(enum app_page page, const struct app_status *s)
 		}
 		/* The scan is started from the main loop on page entry. */
 		render_wifi_body(s);
+		break;
+#endif
+#ifdef CONFIG_APP_GROVE
+	case PAGE_GROVE:
+		if (page_changed) {
+			gfx_clear(HOME_BG);
+			draw_header(page);
+		}
+		render_grove_body();
 		break;
 #endif
 	case PAGE_DIAG:

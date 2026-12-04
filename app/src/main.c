@@ -27,6 +27,9 @@
 #ifdef CONFIG_APP_PSRAM
 #include "psram.h"
 #endif
+#ifdef CONFIG_APP_GROVE
+#include "grove.h"
+#endif
 
 /*
  * Wi-Fi and BLE share the ESP32-S3 radio and their coexistence is not a
@@ -304,6 +307,16 @@ int main(void)
 		}
 #endif
 
+#ifdef CONFIG_APP_GROVE
+		{
+			static enum app_page grove_prev = PAGE_COUNT;
+
+			if (page == PAGE_GROVE && page != grove_prev) {
+				(void)grove_scan_start();
+			}
+			grove_prev = page;
+		}
+#endif
 		status_sample(&st);
 		ui_render(page, &st);
 

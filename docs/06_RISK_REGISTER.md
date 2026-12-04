@@ -1,5 +1,16 @@
 # Risk Register
 
+## Grove integration (2026-12-04)
+
+The optional scanner has no external-device hardware evidence yet (HW-035,
+issue #11). Connector supply, external pull-ups and device voltage compatibility
+must be established for that run; this feature makes no power-setting changes.
+Address ACKs do not identify a device, and `-EIO` does not distinguish every
+controller failure from an address NACK. The scanner stops on other controller
+errors and keeps the error visible with any partial results. A dedicated thread
+keeps transfers out of the UI and system workqueue. See
+[the Grove procedure](18_GROVE_PORT_A.md).
+
 | Risk | Impact | Probability | Mitigation |
 |---|---:|---:|---|
 | Board DTS does not compile on Zephyr 4.4 | High | Medium | Compare against current upstream boards before editing |

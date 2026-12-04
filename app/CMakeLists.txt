@@ -8,3 +8,4 @@ target_sources_ifdef(CONFIG_APP_AUDIO app PRIVATE src/audio.c src/audio_dsp.c sr
 target_sources_ifdef(CONFIG_APP_IR app PRIVATE src/ir.c src/nec.c)
 target_sources_ifdef(CONFIG_APP_WIFI app PRIVATE src/wifi.c src/wifi_glue.c)
 target_sources_ifdef(CONFIG_APP_PSRAM app PRIVATE src/psram.c)
+target_sources_ifdef(CONFIG_APP_GROVE app PRIVATE src/grove.c)

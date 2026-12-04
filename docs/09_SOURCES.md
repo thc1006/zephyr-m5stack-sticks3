@@ -18,6 +18,11 @@ Research snapshot date: 2026-05-30.
 
 ## Zephyr facts
 
+Grove external I2C default (added 2026-12-04):
+[M5Unified fb20bf98cf73, StickS3 pin table](https://github.com/m5stack/M5Unified/blob/fb20bf98cf73416bf15e004cd4b2237972900f7d/src/M5Unified.inl#L98-L104)
+selects external SCL GPIO10 / SDA GPIO9, separately from internal SCL48/SDA47.
+These are software-selected roles on the programmable custom connector.
+
 - Supported boards list: https://docs.zephyrproject.org/latest/boards/index.html
 - Board porting guide: https://docs.zephyrproject.org/latest/hardware/porting/board_porting.html
 - Application development / example-application: https://docs.zephyrproject.org/latest/develop/application/index.html

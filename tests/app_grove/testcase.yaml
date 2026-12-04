@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+common:
+  tags:
+    - i2c
+    - integration
+  platform_allow:
+    - native_sim/native
+    - native_sim/native/64
+tests:
+  app.grove: {}
