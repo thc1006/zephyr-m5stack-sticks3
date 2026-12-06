@@ -1,0 +1,28 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/* Button mappings are inherited from the upstream StickS3 board. */
+&button_key1 {
+	gpios = <&gpio0 11 (GPIO_ACTIVE_LOW | GPIO_PULL_UP | GPIO_INT_WAKEUP)>;
+};
+
+&button_key2 {
+	gpios = <&gpio0 12 (GPIO_ACTIVE_LOW | GPIO_PULL_UP | GPIO_INT_WAKEUP)>;
+};
+
+&i2c0 {
+	diag_pmic: pmic@6e {
+		compatible = "m5stack,m5pm1";
+		reg = <0x6e>;
+		idle-sleep-timeout-seconds = <0>;
+	};
+};
+
+&light_sleep {
+	min-residency-us = <3000>;
+};
+
+&rtc_timer {
+	status = "okay";
+	wakeup-source;
+};

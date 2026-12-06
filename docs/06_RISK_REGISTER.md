@@ -19,6 +19,15 @@ disables the transport until reset so a possibly active buffer is not reused.
 Do not combine this profile with the legacy codec or optional charger module.
 See [the RMT procedure](20_IR_RMT.md); issue #9 remains open.
 
+## Sleep and current baseline (2026-12-07)
+
+The standalone diagnostic is build-verified only. No board is currently
+available; timer/key wake and current reduction remain unmeasured. PM policy
+notifications do not prove physical sleep. PMIC, rails, USB/debug and inherited
+boot settings can dominate current. Quiet mode hides preparation errors, so
+validate the corresponding verbose build first. Do not gate rails or close
+issue #12 from these builds alone. See [the measurement gates](21_POWER_BASELINE.md).
+
 ## Grove integration (2026-12-04)
 
 The optional scanner has no external-device hardware evidence yet (HW-035,

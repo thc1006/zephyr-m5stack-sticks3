@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+mainmenu "StickS3 power diagnostic"
+
+choice PM_DIAG_MODE
+	prompt "Diagnostic mode"
+	default PM_DIAG_IDLE
+
+config PM_DIAG_IDLE
+	bool "Idle baseline"
+
+config PM_DIAG_LIGHT
+	bool "RTC-timer light sleep"
+	depends on PM && PM_DEVICE
+
+config PM_DIAG_DEEP
+	bool "Timer/button deep sleep"
+	depends on POWEROFF
+
+endchoice
+
+config PM_DIAG_INTERVAL_MS
+	int "Wake interval in milliseconds"
+	range 100 60000
+	default 5000
+
+source "Kconfig.zephyr"

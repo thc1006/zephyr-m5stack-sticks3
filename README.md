@@ -123,6 +123,7 @@ build, flash and serial logs plus photo or video evidence.
 - `docs/07_UPSTREAM_PLAN.md` — plan for contributing to Zephyr.
 - `docs/10_HARDWARE_FLASHING_NOTES.md` — verified flash/monitor procedure.
 - `docs/20_IR_RMT.md` — optional upstream RMT profile and deferred IR acceptance.
+- `docs/21_POWER_BASELINE.md` — standalone sleep builds and future current measurements.
 
 ## License
 
