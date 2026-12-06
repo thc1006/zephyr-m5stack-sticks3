@@ -57,6 +57,29 @@ RX. It makes no boost or charging writes; the IR supply direction must be
 established separately. Successful builds/tests do not establish optical
 operation. Board timing and receive/decode acceptance remain deferred.
 
+## Standalone power baseline (2026-12-07, issue #12)
+
+The power diagnostic builds separate idle, light-sleep and deep-sleep images
+against the ordinary pinned workspace. It does not start the display, audio,
+Grove scans or radio demos. The M5PM1 MFD keeps I2C idle shutdown disabled;
+the diagnostic reads and logs power/GPIO settings without changing charging,
+boost or rail states. Matching baseline/light images retain the same setup.
+
+Light sleep uses Zephyr PM with RTC-timer wake. PM entry/exit counters and
+wake-cause telemetry describe policy activity, without claiming measured power
+savings. Deep sleep explicitly arms a bounded timer and active-low G11/G12
+inputs, refuses entry while a key is held, and reports the cause after reboot.
+The app checks ESP32 EXT1 and timer arming errors directly; the GPIO driver's
+configuration return does not propagate every underlying wakeup error.
+It does not shut down the M5PM1 or the SoC's supply. An optional quiet build
+removes console/log traffic for later current measurements.
+The light diagnostic holds a standby policy lock until its PMIC and wakeup
+checks succeed, retaining that lock on preparation failure.
+
+Rail optimization is a separate measured stage: stop dependent I/O before
+gating rails, verify restore behavior, and compare the same board/supply/test
+conditions. Hardware wake and current measurements remain deferred.
+
 ## Grove Port.A integration (2026-12-04, issue #11)
 
 - `CONFIG_APP_GROVE` defaults to off. Its configuration and devicetree overlays

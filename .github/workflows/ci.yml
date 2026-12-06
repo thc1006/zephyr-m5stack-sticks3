@@ -64,6 +64,10 @@ jobs:
           - { name: i2s-stress, overlay: "overlay-audio.conf;overlay-i2s-stress.conf", dtc: "", blob: false }
           - { name: ir, overlay: "overlay-ir.conf", dtc: "", blob: false }
           - { name: ir-rmt, overlay: "overlay-ir-rmt.conf", dtc: "overlay-ir-rmt.overlay", blob: false, revision: "9803fa3e031fcd012b224bc8642635872b21db05" }
+          - { name: pm-idle, app: "diagnostics/power", overlay: "", dtc: "", blob: false }
+          - { name: pm-light, app: "diagnostics/power", overlay: "overlay-light.conf", dtc: "", blob: false }
+          - { name: pm-deep, app: "diagnostics/power", overlay: "overlay-deep.conf", dtc: "", blob: false }
+          - { name: pm-quiet, app: "diagnostics/power", overlay: "overlay-light.conf;overlay-quiet.conf", dtc: "", blob: false }
           - { name: grove, overlay: "overlay-grove.conf", dtc: "overlay-grove.overlay", blob: false }
           - { name: power, overlay: "overlay-power.conf;overlay-charge-control.conf", dtc: "overlay-power.overlay", blob: false }
           - { name: psram, overlay: "overlay-psram.conf", dtc: "", blob: false }
@@ -93,6 +97,7 @@ jobs:
             -e DTC="${{ matrix.dtc }}" \
             -e BLOB="${{ matrix.blob }}" \
             -e NAME="${{ matrix.name }}" \
+            -e APP="${{ matrix.app || 'app' }}" \
             -v "${{ github.workspace }}/repo:/repo:ro" \
             -v "${{ github.workspace }}/build-artifacts:/out" \
             "$CI_IMAGE" \
@@ -111,7 +116,7 @@ jobs:
               cd ws && west init -l zephyr && west update --narrow -o=--depth=1 && west zephyr-export
               if [ "$NAME" != "ir-rmt" ]; then export ZEPHYR_EXTRA_MODULES=/repo; fi
               if [ "$BLOB" = "true" ]; then west blobs fetch hal_espressif; fi
-              args=(-p always -b m5stack_sticks3/esp32s3/procpu /repo/app)
+              args=(-p always -b m5stack_sticks3/esp32s3/procpu "/repo/$APP")
               extra=()
               [ -n "$OVERLAY" ] && extra+=(-DEXTRA_CONF_FILE="$OVERLAY")
               [ -n "$DTC" ] && extra+=(-DEXTRA_DTC_OVERLAY_FILE="$DTC")

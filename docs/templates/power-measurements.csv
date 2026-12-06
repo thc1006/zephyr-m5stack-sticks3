@@ -1,0 +1,1 @@
+run_id,profile,quiet,source_commit,firmware_sha256,board_id,pmic_revision,supply,battery,usb_debug_state,instrument,sample_rate_hz,settling_s,duration_s,sleep_current_uA,cycle_average_uA,wake_cause,raw_trace,evidence_notes

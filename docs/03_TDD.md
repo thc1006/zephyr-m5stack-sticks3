@@ -45,6 +45,22 @@ remote, and compare decoding and timeout behavior with captured evidence.
 Neither pure pulse vectors nor a successful firmware build passes issue #9's
 optical/timing acceptance criteria.
 
+## Standalone power baseline (2026-12-07, issue #12)
+
+Build idle, RTC-timer light sleep and timer/button deep sleep for StickS3.
+Inspect generated PM/config flags and G11/G12 wake polarity, compile the quiet
+variant, and run verify.sh. Include these diagnostic builds in CI. Code review
+must check M5PM1 read errors, held-button rejection, EXT1/timer-arm errors and that
+no charge/boost/rail write is introduced by the application.
+Check that light-sleep preparation errors retain the standby policy lock.
+
+With hardware available later, record firmware hashes, PMIC revision/settings,
+reset/wake causes and repeated wake cycles. Compare baseline/light/deep current
+using an external instrument under recorded supply, USB/debug, peripheral and
+logging conditions. PM notifications and elapsed k_sleep time alone do not
+prove physical sleep or energy savings. Do not close #12 until its measured
+current reduction and working wake have captured evidence.
+
 ## Grove Port.A integration (2026-12-04, issue #11)
 
 Before implementing the scanner, define native_sim coverage of the actual
