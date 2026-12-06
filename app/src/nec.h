@@ -7,8 +7,8 @@
 
 /*
  * NEC infrared protocol encode/decode as pure functions, so they can be unit-
- * tested on native_sim without hardware. The LEDC carrier gating (TX) and the
- * MCPWM capture (RX) are thin shells that call these.
+ * tested on native_sim without hardware. Transport/capture adapters call
+ * these functions with protocol-level timings.
  *
  * NEC frame: a 9 ms leader mark + 4.5 ms space, then 32 bits sent LSB-first
  * (address, ~address, command, ~command); each bit is a 560 us mark followed by

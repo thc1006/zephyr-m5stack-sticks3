@@ -122,6 +122,7 @@ build, flash and serial logs plus photo or video evidence.
 - `docs/05_VALIDATION_MATRIX.md` — what is verified and how.
 - `docs/07_UPSTREAM_PLAN.md` — plan for contributing to Zephyr.
 - `docs/10_HARDWARE_FLASHING_NOTES.md` — verified flash/monitor procedure.
+- `docs/20_IR_RMT.md` — optional upstream RMT profile and deferred IR acceptance.
 
 ## License
 

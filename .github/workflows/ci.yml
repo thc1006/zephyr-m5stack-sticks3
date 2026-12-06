@@ -63,6 +63,7 @@ jobs:
           # so without an entry here nothing ever compiles it.
           - { name: i2s-stress, overlay: "overlay-audio.conf;overlay-i2s-stress.conf", dtc: "", blob: false }
           - { name: ir, overlay: "overlay-ir.conf", dtc: "", blob: false }
+          - { name: ir-rmt, overlay: "overlay-ir-rmt.conf", dtc: "overlay-ir-rmt.overlay", blob: false, revision: "9803fa3e031fcd012b224bc8642635872b21db05" }
           - { name: grove, overlay: "overlay-grove.conf", dtc: "overlay-grove.overlay", blob: false }
           - { name: power, overlay: "overlay-power.conf;overlay-charge-control.conf", dtc: "overlay-power.overlay", blob: false }
           - { name: psram, overlay: "overlay-psram.conf", dtc: "", blob: false }
@@ -86,7 +87,7 @@ jobs:
       - name: Build (${{ matrix.name }})
         run: |
           docker run --rm \
-            -e ZEPHYR_REV="$ZEPHYR_REV" \
+            -e ZEPHYR_REV="${{ matrix.revision || env.ZEPHYR_REV }}" \
             -e ZEPHYR_SDK_INSTALL_DIR="$SDK_DIR" \
             -e OVERLAY="${{ matrix.overlay }}" \
             -e DTC="${{ matrix.dtc }}" \
@@ -108,7 +109,7 @@ jobs:
               mkdir ws && git clone --filter=blob:none https://github.com/zephyrproject-rtos/zephyr.git ws/zephyr
               git -C ws/zephyr checkout --detach "$ZEPHYR_REV"
               cd ws && west init -l zephyr && west update --narrow -o=--depth=1 && west zephyr-export
-              export ZEPHYR_EXTRA_MODULES=/repo
+              if [ "$NAME" != "ir-rmt" ]; then export ZEPHYR_EXTRA_MODULES=/repo; fi
               if [ "$BLOB" = "true" ]; then west blobs fetch hal_espressif; fi
               args=(-p always -b m5stack_sticks3/esp32s3/procpu /repo/app)
               extra=()
