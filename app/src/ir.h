@@ -8,18 +8,18 @@
 /*
  * IR (NEC) transmit + receive, gated behind CONFIG_APP_IR. When the option is
  * off these functions are not declared and the source is not compiled, so the
- * default build is unchanged. TX uses the LEDC carrier (G46) and RX uses GPIO
- * edge interrupts (G42). pulse_io/RMT integration is tracked in #9.
+ * default build is unchanged. The legacy transport uses LEDC/GPIO; the
+ * optional APP_IR_RMT profile uses pulse_io on G46/G42.
  */
 #ifdef CONFIG_APP_IR
 
-/* Bring up the IR TX carrier (LEDC) and RX GPIO callback. 0 on success. */
+/* Bring up the selected IR transport. 0 on success. */
 int ir_init(void);
 
 /* True once ir_init() has succeeded and IR is usable. */
 bool ir_ready(void);
 
-/* Transmit one NEC frame (blocking, ~tens of ms; holds off preemption). */
+/* Transmit one NEC frame using the selected transport (blocking). */
 void ir_tx_nec(uint8_t addr, uint8_t cmd);
 
 /* Transmit the fixed demo NEC frame used by the IR page. */
@@ -35,8 +35,8 @@ bool ir_rx_last(uint8_t *addr, uint8_t *cmd);
 uint32_t ir_rx_count(void);
 
 /*
- * Total IR edges seen on the RX line; nonzero for any remote of any protocol,
- * even one the NEC decoder does not recognise (a generic "IR received" signal).
+ * RX activity: GPIO edges or transitions in captured RMT symbols, including
+ * protocols the NEC decoder does not recognise. Idle-only captures add zero.
  */
 uint32_t ir_rx_edges(void);
 

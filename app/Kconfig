@@ -171,6 +171,16 @@ config APP_IR
 	  -DEXTRA_CONF_FILE=overlay-ir.conf, which turns on CONFIG_PWM and
 	  CONFIG_PWM_CAPTURE. Uses no binary blobs.
 
+config APP_IR_RMT
+	bool "Use pulse_io RMT for IR"
+	default n
+	depends on APP_IR && PULSE_IO && !APP_AUDIO
+	help
+	  Select the RMT transport with hardware carrier TX and envelope RX.
+	  Requires the pinned RMT-capable workspace, overlay-ir-rmt.conf and
+	  overlay-ir-rmt.overlay. Audio is excluded so its amplifier cannot
+	  interfere with IR reception. Optical validation remains pending.
+
 config APP_WIFI
 	bool "Wi-Fi station (scan + connect)"
 	default n

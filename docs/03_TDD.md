@@ -23,6 +23,27 @@ readback, and build/flash/serial/photo evidence before closing #1. Register
 readback alone does not establish a physical change in charge current. Grove,
 RMT timing and low-power/wake measurements retain their separate board tests.
 
+## Optional IR RMT backend (2026-12-07, issue #9)
+
+Unit-test the production pulse converter with native_sim: NEC round trips,
+active-high TX versus active-low RX, optional leading/trailing idle, repeats,
+missing stop marks, truncation, invalid levels, zero/oversized durations,
+bad checksums and insufficient output capacity. Rejected input must not
+overwrite the caller's last frame. Build both the legacy IR profile at the
+ordinary pin and RMT at the recorded pulse_io-capable pin.
+Confirm that both profiles discover the app-specific amplifier binding and
+that the RMT profile does not load the duplicate legacy ES8311 binding.
+
+Inspect channel cleanup and capture/transmit serialization, and compile the
+enabled backend in CI. Keep its workspace revision separate from the default
+firmware pin. Run verify.sh and the native suite with GCC and Clang.
+
+Hardware tests are deferred until a board is available: establish IR supply
+and amplifier state, measure carrier/envelope timing, receive a known NEC
+remote, and compare decoding and timeout behavior with captured evidence.
+Neither pure pulse vectors nor a successful firmware build passes issue #9's
+optical/timing acceptance criteria.
+
 ## Grove Port.A integration (2026-12-04, issue #11)
 
 Before implementing the scanner, define native_sim coverage of the actual

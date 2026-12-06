@@ -27,6 +27,34 @@ Board operation remains unverified until the issue's hardware acceptance run.
 The existing voltage-only SoC path uses the explicit `_PCT` fuel-gauge property
 and value member supported by the pinned workspace.
 
+## Optional IR RMT backend (2026-12-07, issue #9)
+
+`CONFIG_APP_IR_RMT` selects a pulse_io transport behind the existing IR app
+API. The legacy LEDC/GPIO path remains the default. The RMT profile is pinned
+to Zephyr `9803fa3e031fcd012b224bc8642635872b21db05`; the ordinary workspace pin
+does not contain this backend. This profile uses upstream drivers directly,
+without loading the legacy ES8311 module/binding. The app-specific amplifier
+binding lives under the app so both workspace profiles can discover it.
+TX uses RMT_OUT0/G46 (channel 0) and RX uses
+RMT_IN0/G42 (channel 4). Capabilities and channel configuration are checked.
+
+TX uses a 1 MHz symbol clock, 38 kHz carrier and 33% duty with low idle. RX
+captures the already-demodulated active-low envelope at 1 MHz, with a 12 ms
+idle threshold and 50 us glitch filter. Pure pulse conversion reuses the NEC
+codec and validates polarity, bounds, complete frames and stop marks. Repeat
+frames update the count only after a complete frame established an address.
+
+A dedicated RX thread and a transport mutex serialize blocking capture and
+transmit. Buffers have static lifetime, including timeout/error paths. A failed
+stop disables the backend rather than reusing a possibly active buffer.
+Counters and the last received frame use short protected updates. No ISR
+performs decoding or application I/O, and TX does not lock the scheduler.
+
+The profile excludes the audio app and explicitly disables the amplifier for
+RX. It makes no boost or charging writes; the IR supply direction must be
+established separately. Successful builds/tests do not establish optical
+operation. Board timing and receive/decode acceptance remain deferred.
+
 ## Grove Port.A integration (2026-12-04, issue #11)
 
 - `CONFIG_APP_GROVE` defaults to off. Its configuration and devicetree overlays

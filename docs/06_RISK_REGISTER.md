@@ -10,6 +10,15 @@ require readback before retrying. Charging limits and external power direction
 remain outside this feature. Hardware acceptance is deferred until a board is
 available; see [the procedure](19_M5PM1_POWER_STATUS.md).
 
+## RMT IR profile (2026-12-07)
+
+The pulse_io profile compiles against a separate pinned Zephyr revision. Its
+native tests cover pulse conversion; optical TX/RX, channel timing, IR supply
+direction and amplifier inactivity need hardware evidence. A stop failure
+disables the transport until reset so a possibly active buffer is not reused.
+Do not combine this profile with the legacy codec or optional charger module.
+See [the RMT procedure](20_IR_RMT.md); issue #9 remains open.
+
 ## Grove integration (2026-12-04)
 
 The optional scanner has no external-device hardware evidence yet (HW-035,

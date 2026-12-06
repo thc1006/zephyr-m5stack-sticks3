@@ -1,0 +1,29 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+&pinctrl {
+	ir_rmt_default: ir-rmt-default {
+		group1 {
+			pinmux = <RMT_OUT0_GPIO46>;
+		};
+		group2 {
+			pinmux = <RMT_IN0_GPIO42>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+};
+
+&rmt {
+	status = "okay";
+	pinctrl-0 = <&ir_rmt_default>;
+	pinctrl-names = "default";
+};
+
+&ledc0 {
+	status = "disabled";
+};
+
+/ {
+	aliases {
+		pulse-io0 = &rmt;
+	};
+};
