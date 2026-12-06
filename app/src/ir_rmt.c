@@ -78,6 +78,7 @@ static void rx_thread(void *p1, void *p2, void *p3)
 				if (ret != -ETIMEDOUT) {
 					LOG_WRN("RX failed: %d, count %u", ret,
 						(unsigned int)count);
+					k_msleep(20);
 				}
 				continue;
 			}

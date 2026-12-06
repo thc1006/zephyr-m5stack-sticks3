@@ -34,7 +34,8 @@ ordinary pin and RMT at the recorded pulse_io-capable pin.
 Confirm that both profiles discover the app-specific amplifier binding and
 that the RMT profile does not load the duplicate legacy ES8311 binding.
 
-Inspect channel cleanup and capture/transmit serialization, and compile the
+Inspect channel cleanup, capture/transmit serialization and the non-timeout
+error retry delay; immediate errors must not spin continuously. Compile the
 enabled backend in CI. Keep its workspace revision separate from the default
 firmware pin. Run verify.sh and the native suite with GCC and Clang.
 

@@ -47,6 +47,8 @@ frames update the count only after a complete frame established an address.
 A dedicated RX thread and a transport mutex serialize blocking capture and
 transmit. Buffers have static lifetime, including timeout/error paths. A failed
 stop disables the backend rather than reusing a possibly active buffer.
+Non-timeout receive errors delay the next capture by 20 ms, avoiding a busy
+retry loop if a driver repeatedly fails immediately.
 Counters and the last received frame use short protected updates. No ISR
 performs decoding or application I/O, and TX does not lock the scheduler.
 

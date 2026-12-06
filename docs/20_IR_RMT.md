@@ -51,7 +51,8 @@ are configuration requests; their physical timing still requires measurement.
 A worker captures into a static 128-symbol buffer. A mutex serializes capture
 and transmission; a TX request can wait for the 250 ms capture timeout. TX has
 a 500 ms timeout. Errors stop the affected channel before buffer reuse. If stop
-fails, the transport becomes unavailable until reset. The receive decoder
+fails, the transport becomes unavailable until reset. Non-timeout capture
+errors delay the next attempt by 20 ms. The receive decoder
 checks levels, bounds, the NEC checksum and the final mark. Repeat frames count
 only after a complete frame has been accepted.
 
