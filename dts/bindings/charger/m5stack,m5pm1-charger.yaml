@@ -1,0 +1,18 @@
+# Copyright (c) 2026 Hsiu-Chi Tsai
+# SPDX-License-Identifier: Apache-2.0
+description: |
+  M5PM1 charge-enable control and board-wired charging-status input.
+  The parent is an m5stack,m5pm1 MFD. Charge enable uses PWR_CFG bit 0;
+  charging limits are fixed by the board's external charger circuit.
+
+compatible: "m5stack,m5pm1-charger"
+include: base.yaml
+
+properties:
+  charge-status-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      Charger status input. Mark an active-low CHG_STAT signal GPIO_ACTIVE_LOW.
+      An active signal means charging; an inactive signal does not distinguish
+      a full battery from other reasons for not charging.

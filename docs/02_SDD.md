@@ -1,5 +1,32 @@
 # Software Design Document — M5StickS3 Zephyr Enablement
 
+## M5PM1 charger and power status (2026-12-07, issue #1)
+
+The optional `m5stack,m5pm1-charger` child uses Zephyr's charger API and the
+upstream MFD/GPIO drivers. Initialization configures CHG_STAT as an input and
+preserves the existing charge-enable setting. Explicit charge control updates
+only PWR_CFG (0x06) bit 0 through the MFD's serialized masked-write API.
+Charge-current and voltage programming remain unsupported.
+
+PWR_SRC (0x04) is a bitmap: bit 0 = 5VIN, bit 1 = 5VINOUT, bit 2 = VBAT-node
+valid. Multiple bits may be set. VBAT-node voltage does not prove a physical
+battery is present. The charger exposes raw source bits and CHG_EN readback as
+custom properties; external-source presence also maps to CHARGER_PROP_ONLINE.
+CHG_STAT is M5PM1 GPIO0, active low, and supports charging/not-charging only.
+Read errors propagate; no full, discharging, health or current state is inferred.
+The register definitions and wiring follow the
+[M5PM1 datasheet](https://m5stack-doc.oss-cn-shenzhen.aliyuncs.com/1207/M5PM1_Datasheet_EN.pdf)
+and [M5Unified's StickS3 status path](https://github.com/m5stack/M5Unified/blob/fb20bf98cf73416bf15e004cd4b2237972900f7d/src/utility/Power_Class.inl#L4051-L4065).
+
+`CONFIG_APP_POWER_STATUS` defaults to off and adds source, charge-status and
+enable-bit readback to the POWER page. Each failed property read is shown as
+unavailable. An additional default-off `CONFIG_APP_CHARGE_CONTROL` exposes
+explicit shell commands for enable/disable, with readback and error reporting.
+No command changes charging limits, external boost or peripheral rails.
+Board operation remains unverified until the issue's hardware acceptance run.
+The existing voltage-only SoC path uses the explicit `_PCT` fuel-gauge property
+and value member supported by the pinned workspace.
+
 ## Grove Port.A integration (2026-12-04, issue #11)
 
 - `CONFIG_APP_GROVE` defaults to off. Its configuration and devicetree overlays

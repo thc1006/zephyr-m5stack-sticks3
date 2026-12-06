@@ -1,5 +1,28 @@
 # Test-Driven Development Plan
 
+## M5PM1 charger and power status (2026-12-07, issue #1)
+
+Test the real charger/MFD/GPIO chain on native_sim with the M5PM1 emulator.
+Cover all eight source bitmaps, masking of reserved bits, active-low CHG_STAT,
+read failures without fabricated values, CHG_EN readback, and unsupported
+properties. Exercise enable/disable over every initial register byte and
+preserve all other power bits. Inject faults before the masked read and at
+the write; errors must propagate. Check init preserves CHG_EN and leaves the
+LCD and amplifier GPIO fields intact. Test a deferred charger initialization
+failure and expose only ready devices to app/shell consumers.
+
+Build default, status-only and explicit shell-control firmware against pinned
+Zephyr `697b32395414`; include the enabled path in CI. Run GCC/Clang native
+tests and `bash verify.sh`. These results establish software behavior only.
+Compile the SoC readout with the non-deprecated percentage API in all three
+firmware profiles.
+
+Hardware acceptance remains deferred because no development board is available:
+record the PMIC revision, known supply/battery conditions, charge-enable/status
+readback, and build/flash/serial/photo evidence before closing #1. Register
+readback alone does not establish a physical change in charge current. Grove,
+RMT timing and low-power/wake measurements retain their separate board tests.
+
 ## Grove Port.A integration (2026-12-04, issue #11)
 
 Before implementing the scanner, define native_sim coverage of the actual

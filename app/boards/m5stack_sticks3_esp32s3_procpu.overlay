@@ -200,6 +200,13 @@
 			status = "okay";
 		};
 
+		/* StickS3 CHG_STAT is PYG0, active low; no limits are programmed. */
+		m5pm1_charger: charger {
+			compatible = "m5stack,m5pm1-charger";
+			charge-status-gpios = <&m5pm1_gpio 0 GPIO_ACTIVE_LOW>;
+			status = "disabled";
+		};
+
 		m5pm1_adc: adc {
 			compatible = "m5stack,m5pm1-adc";
 			#io-channel-cells = <1>;

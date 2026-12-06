@@ -1,5 +1,15 @@
 # Risk Register
 
+## M5PM1 charger integration (2026-12-07)
+
+The optional charger/status path is not board-verified. It preserves charge
+settings at init and modifies only CHG_EN on an explicit control request.
+CHG_STAT cannot establish full/discharging state, and PWR_SRC cannot establish
+physical battery presence. Read errors remain unavailable values; write errors
+require readback before retrying. Charging limits and external power direction
+remain outside this feature. Hardware acceptance is deferred until a board is
+available; see [the procedure](19_M5PM1_POWER_STATUS.md).
+
 ## Grove integration (2026-12-04)
 
 The optional scanner has no external-device hardware evidence yet (HW-035,

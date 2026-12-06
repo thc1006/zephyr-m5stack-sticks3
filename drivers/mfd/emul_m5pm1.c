@@ -42,6 +42,7 @@ struct m5pm1_emul_data {
 	uint8_t regs[256];
 	/* Fault injection: when > 0, the next N transfers return -EIO. */
 	int fail_remaining;
+	int fail_after;
 	/* Ordered log of (register address, value) pairs that were written. */
 	uint8_t wlog_reg[M5PM1_EMUL_WLOG_LEN];
 	uint8_t wlog_val[M5PM1_EMUL_WLOG_LEN];
@@ -54,6 +55,13 @@ void emul_m5pm1_set_fail(const struct emul *target, int n)
 	struct m5pm1_emul_data *data = target->data;
 
 	data->fail_remaining = n;
+}
+
+void emul_m5pm1_fail_after(const struct emul *target, int transfers)
+{
+	struct m5pm1_emul_data *data = target->data;
+
+	data->fail_after = transfers;
 }
 
 void emul_m5pm1_reset_log(const struct emul *target)
@@ -107,6 +115,13 @@ static int m5pm1_emul_transfer(const struct emul *target, struct i2c_msg *msgs, 
 		data->fail_remaining--;
 		return -EIO;
 	}
+	if (data->fail_after == 0) {
+		data->fail_after = -1;
+		return -EIO;
+	}
+	if (data->fail_after > 0) {
+		data->fail_after--;
+	}
 
 	if (num_msgs == 1) {
 		/* Write transaction: buf = [reg, value]; only len 2 is valid. */
@@ -156,10 +171,13 @@ static int m5pm1_emul_init(const struct emul *target, const struct device *paren
 
 	memset(data->regs, 0, sizeof(data->regs));
 	data->wcount = 0;
+	data->fail_after = -1;
 
 	/* Seed the ID/model so mfd_m5pm1_init() accepts the device. */
 	data->regs[0x00] = 0x50; /* DEVICE_ID */
 	data->regs[0x01] = 0x20; /* DEVICE_MODEL */
+	data->regs[0x06] = 0xB7; /* CHG_EN set; unrelated power bits must survive. */
+	data->regs[0x12] = BIT(0); /* CHG_STAT inactive (high). */
 
 	/*
 	 * This emulator init runs at the i2c emul-controller priority (50),
@@ -188,7 +206,7 @@ static int m5pm1_emul_init(const struct emul *target, const struct device *paren
 	 *   DRV   bit2  = open-drn (driver must clear -> push-pull)
 	 */
 	data->regs[0x16] = 0xFF;   /* GPIO_FUNC0 */
-	data->regs[0x10] = 0x00;   /* GPIO_MODE  */
+	data->regs[0x10] = BIT(0) | BIT(3); /* Charger input must clear bit 0 only. */
 	data->regs[0x11] = 0x00;   /* GPIO_OUT   */
 	data->regs[0x13] = BIT(2); /* GPIO_DRV   */
 

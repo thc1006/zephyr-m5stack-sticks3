@@ -1,6 +1,10 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "status.h"
 
+#ifdef CONFIG_APP_POWER_STATUS
+#include <zephyr/drivers/charger/m5pm1.h>
+#endif
+
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/adc.h>
@@ -138,16 +142,40 @@ static int read_soc_pct(void)
 		return -1;
 	}
 
-	if (fuel_gauge_get_prop(fuel_gauge, FUEL_GAUGE_RELATIVE_STATE_OF_CHARGE,
+	if (fuel_gauge_get_prop(fuel_gauge, FUEL_GAUGE_RELATIVE_STATE_OF_CHARGE_PCT,
 				&val) != 0) {
 		return -1;
 	}
 
-	return (int)val.relative_state_of_charge;
+	return (int)val.relative_state_of_charge_pct;
 #else
 	return -1;
 #endif
 }
+
+#ifdef CONFIG_APP_POWER_STATUS
+static void read_power_status(struct app_status *s)
+{
+	const struct device *charger = DEVICE_DT_GET(DT_NODELABEL(m5pm1_charger));
+	union charger_propval value;
+
+	s->power_sources = -1;
+	s->charge_status = -1;
+	s->charge_enabled = -1;
+	if (!device_is_ready(charger)) {
+		return;
+	}
+	if (charger_get_prop(charger, CHARGER_M5PM1_PROP_POWER_SOURCES, &value) == 0) {
+		s->power_sources = (int)value.custom_uint;
+	}
+	if (charger_get_prop(charger, CHARGER_PROP_STATUS, &value) == 0) {
+		s->charge_status = (int)value.status;
+	}
+	if (charger_get_prop(charger, CHARGER_M5PM1_PROP_CHARGE_ENABLED, &value) == 0) {
+		s->charge_enabled = value.custom_bool ? 1 : 0;
+	}
+}
+#endif
 
 void status_sample(struct app_status *s)
 {
@@ -155,6 +183,9 @@ void status_sample(struct app_status *s)
 	s->bat_mv = read_vbat_mv();
 	s->vin_mv = read_vin_mv();
 	s->soc_pct = read_soc_pct();
+#ifdef CONFIG_APP_POWER_STATUS
+	read_power_status(s);
+#endif
 	s->imu_ok = false;
 	for (int i = 0; i < 3; i++) {
 		s->accel[i].val1 = 0;

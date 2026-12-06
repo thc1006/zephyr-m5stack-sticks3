@@ -1,0 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+&m5pm1_charger {
+	status = "okay";
+};
