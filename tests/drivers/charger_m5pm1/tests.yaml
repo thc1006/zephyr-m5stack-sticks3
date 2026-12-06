@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+common:
+  tags:
+    - charger
+    - mfd
+  platform_allow:
+    - native_sim/native
+    - native_sim/native/64
+tests:
+  drivers.charger.m5pm1: {}

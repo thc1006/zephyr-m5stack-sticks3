@@ -250,4 +250,22 @@ config APP_GROVE
 	  identify device models. Connector power is not changed. External
 	  device operation still needs board validation (issue #11).
 
+config APP_POWER_STATUS
+	bool "M5PM1 power and charging status"
+	default n
+	depends on CHARGER_M5PM1
+	help
+	  Show the source bitmap, CHG_STAT and charge-enable readback on the
+	  POWER page. Use overlay-power.conf and overlay-power.overlay. No
+	  charging or rail settings are changed by the status polling.
+
+config APP_CHARGE_CONTROL
+	bool "Explicit charge-enable shell commands"
+	default n
+	depends on APP_POWER_STATUS && SHELL
+	help
+	  Add charge status/enable/disable commands for manual bench validation.
+	  Only CHG_EN is written; current/voltage limits are not programmable.
+	  Commands require an explicit user invocation and report readback.
+
 source "Kconfig.zephyr"

@@ -1,0 +1,14 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include "../m5pm1_mfd/boards/native_sim.overlay"
+
+&m5pm1 {
+	charger: charger {
+		compatible = "m5stack,m5pm1-charger";
+		charge-status-gpios = <&m5pm1_gpio 0 GPIO_ACTIVE_LOW>;
+	};
+	charger_fault: charger-fault {
+		compatible = "m5stack,m5pm1-charger";
+		charge-status-gpios = <&m5pm1_gpio 0 GPIO_ACTIVE_LOW>;
+		zephyr,deferred-init;
+	};
+};

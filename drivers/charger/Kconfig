@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+config CHARGER_M5PM1
+	bool "M5PM1 charger control and status"
+	default y
+	depends on CHARGER && GPIO && MFD_M5PM1
+	depends on DT_HAS_M5STACK_M5PM1_CHARGER_ENABLED
+	help
+	  Charge-enable control through the M5PM1 MFD and charging status from
+	  a board-defined GPIO. Does not change charging limits or enable
+	  charging at initialization. Requires the documented M5PM1 register
+	  protocol: PWR_SRC is a bitmap and PWR_CFG bit 0 is CHG_EN.

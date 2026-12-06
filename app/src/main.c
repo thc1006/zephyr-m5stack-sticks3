@@ -425,6 +425,10 @@ int main(void)
 		       st.accel[1].val1, abs(st.accel[1].val2),
 		       st.accel[2].val1, abs(st.accel[2].val2));
 
+#ifdef CONFIG_APP_POWER_STATUS
+		printk("power source_mask=%d charge_status=%d CHG_EN=%d\n",
+		       st.power_sources, st.charge_status, st.charge_enabled);
+#endif
 		/*
 		 * Wake early on a button press; otherwise tick every LOOP_MS, but
 		 * faster on the AUDIO page so the live mic meter updates smoothly.

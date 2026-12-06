@@ -87,6 +87,11 @@ it disabled. Issue #11 still needs an external-device run with hardware evidence
 
 ## Evidence & honesty rule
 
+The optional [M5PM1 power/status integration](docs/19_M5PM1_POWER_STATUS.md)
+adds charging-status and source-bitmap readout plus separately gated, explicit
+charge-enable shell controls. Build the status image with
+`bash scripts/build_power.sh`. Board verification for issue #1 remains pending.
+
 Attach working claims to the revision and conditions recorded in `evidence/`.
 A build, emulator test or earlier board run does not establish behavior of a
 new driver revision. Verification levels are defined in

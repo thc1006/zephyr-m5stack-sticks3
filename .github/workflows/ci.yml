@@ -64,6 +64,7 @@ jobs:
           - { name: i2s-stress, overlay: "overlay-audio.conf;overlay-i2s-stress.conf", dtc: "", blob: false }
           - { name: ir, overlay: "overlay-ir.conf", dtc: "", blob: false }
           - { name: grove, overlay: "overlay-grove.conf", dtc: "overlay-grove.overlay", blob: false }
+          - { name: power, overlay: "overlay-power.conf;overlay-charge-control.conf", dtc: "overlay-power.overlay", blob: false }
           - { name: psram, overlay: "overlay-psram.conf", dtc: "", blob: false }
           - { name: ble, overlay: "overlay-ble.conf", dtc: "", blob: true }
           - { name: wifi, overlay: "overlay-wifi.conf", dtc: "overlay-wifi.overlay", blob: true }

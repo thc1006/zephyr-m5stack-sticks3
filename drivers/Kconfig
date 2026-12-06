@@ -1,3 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0
 rsource "audio/Kconfig"
+rsource "charger/Kconfig"
 rsource "mfd/Kconfig"

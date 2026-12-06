@@ -2,6 +2,9 @@
 #include "ui.h"
 #include "gfx.h"
 #include "battery.h"
+#ifdef CONFIG_APP_POWER_STATUS
+#include <zephyr/drivers/charger/m5pm1.h>
+#endif
 
 #ifdef CONFIG_APP_BLE
 #include "ble.h"
@@ -185,10 +188,38 @@ static void render_power_body(const struct app_status *s)
 	}
 	gfx_draw_text(MARGIN_X, body_line_y(1), HOME_FG, HOME_BG, line);
 
-	/* External 5V/USB power vs battery, from the M5PM1 VIN reading. */
-	snprintf(line, sizeof(line), "src: %s   ",
-		 bat_power_present(s->vin_mv) ? "USB 5V" : "battery");
+#ifdef CONFIG_APP_POWER_STATUS
+	if (s->power_sources >= 0) {
+		snprintf(line, sizeof(line), "VIN:%c EXT:%c",
+			 (s->power_sources & M5PM1_POWER_SOURCE_5VIN) != 0 ? '+' : '-',
+			 (s->power_sources & M5PM1_POWER_SOURCE_5VINOUT) != 0 ? '+' : '-');
+	} else {
+		snprintf(line, sizeof(line), "Sources: n/a");
+	}
+	gfx_fill_rect(0, body_line_y(2), gfx_width(), gfx_font_h(), HOME_BG);
 	gfx_draw_text(MARGIN_X, body_line_y(2), HOME_FG, HOME_BG, line);
+	if (s->power_sources >= 0) {
+		snprintf(line, sizeof(line), "VBAT node:%c",
+			 (s->power_sources & M5PM1_POWER_SOURCE_VBAT) != 0 ? '+' : '-');
+	} else {
+		line[0] = '\0';
+	}
+	gfx_fill_rect(0, body_line_y(3), gfx_width(), gfx_font_h(), HOME_BG);
+	gfx_draw_text(MARGIN_X, body_line_y(3), HOME_FG, HOME_BG, line);
+	snprintf(line, sizeof(line), "CHG: %s", s->charge_status == CHARGER_STATUS_CHARGING ?
+		 "active" : s->charge_status == CHARGER_STATUS_NOT_CHARGING ? "no" : "n/a");
+	gfx_fill_rect(0, body_line_y(4), gfx_width(), gfx_font_h(), HOME_BG);
+	gfx_draw_text(MARGIN_X, body_line_y(4), HOME_FG, HOME_BG, line);
+	snprintf(line, sizeof(line), "EN bit: %s", s->charge_enabled < 0 ? "n/a" :
+		 s->charge_enabled != 0 ? "1" : "0");
+	gfx_fill_rect(0, body_line_y(5), gfx_width(), gfx_font_h(), HOME_BG);
+	gfx_draw_text(MARGIN_X, body_line_y(5), HOME_FG, HOME_BG, line);
+#else
+	/* Preserve an unavailable VIN reading instead of claiming battery power. */
+	snprintf(line, sizeof(line), "src: %s   ",
+		 s->vin_mv < 0 ? "n/a" : bat_power_present(s->vin_mv) ? "USB 5V" : "battery");
+	gfx_draw_text(MARGIN_X, body_line_y(2), HOME_FG, HOME_BG, line);
+#endif
 }
 
 #ifdef CONFIG_APP_BLE
