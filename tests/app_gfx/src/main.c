@@ -20,6 +20,8 @@ static uint8_t panel[HEIGHT][WIDTH][2];
 static enum display_pixel_format format;
 static enum display_pixel_format requested;
 static unsigned int requests;
+static struct display_buffer_descriptor last_desc;
+static unsigned int writes;
 
 static int capture_write(const struct device *dev, const uint16_t x, const uint16_t y,
 			 const struct display_buffer_descriptor *desc, const void *buf)
@@ -28,6 +30,8 @@ static int capture_write(const struct device *dev, const uint16_t x, const uint1
 
 	ARG_UNUSED(dev);
 	zassert_true(x + desc->width <= WIDTH && y + desc->height <= HEIGHT);
+	memcpy(&last_desc, desc, sizeof(last_desc));
+	writes++;
 	for (uint16_t row = 0; row < desc->height; row++) {
 		memcpy(panel[y + row][x], &src[row * desc->pitch * 2U], desc->width * 2U);
 	}
@@ -72,6 +76,7 @@ static void start(enum display_pixel_format fmt)
 {
 	format = fmt;
 	requests = 0U;
+	writes = 0U;
 	zassert_true(gfx_init());
 }
 
@@ -136,6 +141,28 @@ ZTEST(app_gfx, test_text_uses_the_same_order)
 		}
 	}
 	zassert_true(fg > 0U && bg > 0U);
+}
+
+/* Look at the byte: a bool that was never set can hold more than 0 or 1. */
+static uint8_t frame_incomplete_byte(void)
+{
+	uint8_t value;
+
+	BUILD_ASSERT(sizeof(value) == sizeof(last_desc.frame_incomplete));
+	memcpy(&value, &last_desc.frame_incomplete, sizeof(value));
+	return value;
+}
+
+/* Some display drivers hold the frame back while frame_incomplete is set. */
+ZTEST(app_gfx, test_writes_complete_the_frame)
+{
+	start(PIXEL_FORMAT_RGB_565X);
+	gfx_fill_rect(WIDTH - 1, HEIGHT - 1, 3, 4, GFX_RED);
+	zassert_equal(writes, 1U);
+	zassert_equal(frame_incomplete_byte(), 0U);
+	gfx_draw_char(0, 0, GFX_RED, GFX_BLUE, 'A');
+	zassert_equal(writes, 2U);
+	zassert_equal(frame_incomplete_byte(), 0U);
 }
 
 ZTEST_SUITE(app_gfx, NULL, NULL, NULL, NULL, NULL);
