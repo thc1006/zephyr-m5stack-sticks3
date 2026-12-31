@@ -183,6 +183,8 @@ APIs and need a C compiler. Without one they are skipped with a message, or fail
 
 - `python3 tests/host/run.py heartbeat` runs the main loop and checks the printed
   accelerations.
+- `python3 tests/host/run.py ir` feeds edges to the GPIO callback: a repeat before any
+  frame, an invalid frame, a counter that wraps, and a frame cut off by a transmission.
 
 ## Zephyr build tests
 

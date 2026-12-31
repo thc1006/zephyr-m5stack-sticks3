@@ -131,6 +131,7 @@ static uint32_t last_edge_cyc;
 static uint16_t pending_mark_us;
 static bool have_pending_mark;
 static volatile uint32_t rx_count;
+static volatile bool rx_have_frame;
 static volatile uint8_t rx_addr;
 static volatile uint8_t rx_cmd;
 static volatile uint32_t rx_edges; /* IR activity: total RX-line edges (any protocol) */
@@ -152,7 +153,9 @@ static void process_pair(uint16_t mark_us, uint16_t space_us)
 	 */
 	if (mark_us >= 7000U && mark_us <= 11000U) {
 		if (space_us >= 1800U && space_us <= 2700U) {
-			rx_count++; /* repeat frame: keep the last addr/cmd */
+			if (rx_have_frame) {
+				rx_count++; /* repeat frame: keep the last addr/cmd */
+			}
 			rx_idx = 0U;
 			return;
 		}
@@ -180,6 +183,7 @@ static void process_pair(uint16_t mark_us, uint16_t space_us)
 		if (nec_decode(rx_buf, NEC_FRAME_EVENTS, &f) == NEC_DECODE_OK) {
 			rx_addr = f.addr;
 			rx_cmd = f.cmd;
+			rx_have_frame = true;
 			rx_count++;
 		}
 		rx_idx = 0U;
@@ -258,7 +262,7 @@ uint32_t ir_rx_count(void)
 
 bool ir_rx_last(uint8_t *addr, uint8_t *cmd)
 {
-	if (rx_count == 0U) {
+	if (!rx_have_frame) {
 		return false;
 	}
 	if (addr != NULL) {

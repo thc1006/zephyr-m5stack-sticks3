@@ -512,6 +512,9 @@ tracks its integration. The existing implementation is:
   decoders; NEC is the supported reference protocol and other remotes still
   register on the "IR act" counter. See TDD HW-005.
 
+The GPIO receiver ignores a NEC repeat until it has decoded a frame, because a repeat
+carries no address or command.
+
 ### 4.12 Wi-Fi station: scan + connect (gated `CONFIG_APP_WIFI`)
 
 Optional ESP32-S3 native Wi-Fi in station mode, kept off the default build
