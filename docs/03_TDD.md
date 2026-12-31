@@ -1,5 +1,13 @@
 # Test-Driven Development Plan
 
+## Graphics blitter
+
+`tests/app_gfx` runs `gfx.c` and `font.c` on native_sim with a display that keeps what
+is written to it. It is built with `-ftrivial-auto-var-init=pattern`, so a descriptor
+field that is left unset is not zero by chance.
+
+The LCD test on the board is still needed.
+
 ## M5PM1 charger and power status (2026-12-07, issue #1)
 
 Test the real charger/MFD/GPIO chain on native_sim with the M5PM1 emulator.

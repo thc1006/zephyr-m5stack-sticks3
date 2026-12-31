@@ -104,7 +104,7 @@ uint16_t gfx_height(void)
 
 void gfx_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)
 {
-	struct display_buffer_descriptor desc;
+	struct display_buffer_descriptor desc = {0};
 
 	if (!ready || w == 0U || h == 0U || x >= LCD_W || y >= LCD_H) {
 		return;
@@ -151,7 +151,7 @@ uint16_t gfx_font_h(void)
 
 void gfx_draw_char(uint16_t x, uint16_t y, uint16_t fg, uint16_t bg, char c)
 {
-	struct display_buffer_descriptor desc;
+	struct display_buffer_descriptor desc = {0};
 	const uint8_t *glyph;
 	uint8_t uc = (uint8_t)c;
 
