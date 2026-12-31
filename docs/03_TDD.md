@@ -135,6 +135,7 @@ sweep's cleanup calls fail and checks their order and the returned error. It nee
 compiler. Without one it is skipped with a message, or fails when `CI` is set.
 It also fails each canary allocation in turn. The stress test must then fail and still
 return every block.
+A TX or RX count that is one too low or too high at the end must fail it too.
 
 ## Build-helper and feature-status corrections (2026-12-04)
 
