@@ -13,7 +13,7 @@
  * Implements a 256-byte register file. Registers that the drivers are expected
  * to change are seeded by the TEST to the OPPOSITE of the expected post-init
  * state so an assertion can only pass if the driver actually performs the
- * write. The emulator records every register write (address AND value) so the
+ * write. The emulator records the last successful write to each register so the
  * test can assert e.g. reg 0x09 was written 0x00, and supports failing the
  * first N I2C transactions to exercise the MFD wake-retry.
  *
@@ -36,17 +36,13 @@
 
 LOG_MODULE_REGISTER(emul_m5pm1_mfd, CONFIG_MFD_LOG_LEVEL);
 
-#define M5PM1_EMUL_WLOG_LEN 64
-
 struct m5pm1_emul_data {
 	uint8_t regs[256];
 	/* Fault injection: when > 0, the next N transfers return -EIO. */
 	int fail_remaining;
 	int fail_after;
-	/* Ordered log of (register address, value) pairs that were written. */
-	uint8_t wlog_reg[M5PM1_EMUL_WLOG_LEN];
-	uint8_t wlog_val[M5PM1_EMUL_WLOG_LEN];
-	int wcount;
+	/* Last successful write per register, or -1 since the last reset. */
+	int16_t last_write[256];
 };
 
 /* Test backend hooks (declared extern in the test). */
@@ -68,7 +64,9 @@ void emul_m5pm1_reset_log(const struct emul *target)
 {
 	struct m5pm1_emul_data *data = target->data;
 
-	data->wcount = 0;
+	for (size_t i = 0; i < ARRAY_SIZE(data->last_write); i++) {
+		data->last_write[i] = -1;
+	}
 }
 
 uint8_t emul_m5pm1_peek(const struct emul *target, uint8_t reg)
@@ -94,13 +92,7 @@ int emul_m5pm1_last_write(const struct emul *target, uint8_t reg)
 {
 	struct m5pm1_emul_data *data = target->data;
 
-	for (int i = data->wcount - 1; i >= 0 && i < M5PM1_EMUL_WLOG_LEN; i--) {
-		if (data->wlog_reg[i] == reg) {
-			return data->wlog_val[i];
-		}
-	}
-
-	return -1;
+	return data->last_write[reg];
 }
 
 static int m5pm1_emul_transfer(const struct emul *target, struct i2c_msg *msgs, int num_msgs,
@@ -131,11 +123,7 @@ static int m5pm1_emul_transfer(const struct emul *target, struct i2c_msg *msgs, 
 			return -EIO;
 		}
 		data->regs[m->buf[0]] = m->buf[1];
-		if (data->wcount < M5PM1_EMUL_WLOG_LEN) {
-			data->wlog_reg[data->wcount] = m->buf[0];
-			data->wlog_val[data->wcount] = m->buf[1];
-		}
-		data->wcount++;
+		data->last_write[m->buf[0]] = m->buf[1];
 		LOG_DBG("W reg=0x%02x val=0x%02x", m->buf[0], m->buf[1]);
 		return 0;
 	}
@@ -170,7 +158,7 @@ static int m5pm1_emul_init(const struct emul *target, const struct device *paren
 	ARG_UNUSED(parent);
 
 	memset(data->regs, 0, sizeof(data->regs));
-	data->wcount = 0;
+	emul_m5pm1_reset_log(target);
 	data->fail_after = -1;
 
 	/* Seed the ID/model so mfd_m5pm1_init() accepts the device. */

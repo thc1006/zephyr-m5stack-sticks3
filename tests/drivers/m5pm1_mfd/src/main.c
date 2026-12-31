@@ -27,6 +27,7 @@
 #include <zephyr/device.h>
 #include <zephyr/drivers/adc.h>
 #include <zephyr/drivers/emul.h>
+#include <zephyr/drivers/i2c.h>
 #include <zephyr/drivers/regulator.h>
 #include <zephyr/sys/util.h>
 
@@ -36,6 +37,7 @@ static const struct device *const mfd = DEVICE_DT_GET(MFD_NODE);
 static const struct device *const adc = DEVICE_DT_GET(DT_NODELABEL(m5pm1_adc));
 static const struct device *const reg = DEVICE_DT_GET(DT_NODELABEL(lcd_power));
 static const struct emul *const emul = EMUL_DT_GET(MFD_NODE);
+static const struct i2c_dt_spec pmic = I2C_DT_SPEC_GET(MFD_NODE);
 
 /* Emulator test backend (defined in drivers/mfd/emul_m5pm1.c). */
 extern uint8_t emul_m5pm1_peek(const struct emul *target, uint8_t reg);
@@ -155,6 +157,24 @@ ZTEST(m5pm1_mfd, test_adc_vbat_reads_mv)
 	zassert_ok(adc_channel_setup(adc, &ch_cfg), "VBAT channel setup failed");
 	zassert_ok(adc_read(adc, &seq), "VBAT adc_read failed");
 	zassert_equal(sample, VBAT_TEST_MV, "VBAT should read %d mV, got %u", VBAT_TEST_MV, sample);
+}
+
+ZTEST(m5pm1_mfd, test_emulator_last_write_after_many_writes)
+{
+	/* The drivers do not use these registers, so the boot checks above still hold. */
+	const uint8_t first_reg = 0x80;
+	const uint8_t repeated_reg = 0x81;
+	uint8_t write[] = {first_reg, 0xa5};
+
+	zassert_ok(i2c_write_dt(&pmic, write, sizeof(write)));
+	write[0] = repeated_reg;
+	for (int i = 1; i <= 130; i++) {
+		write[1] = i;
+		zassert_ok(i2c_write_dt(&pmic, write, sizeof(write)));
+	}
+
+	zassert_equal(emul_m5pm1_last_write(emul, first_reg), 0xa5);
+	zassert_equal(emul_m5pm1_last_write(emul, repeated_reg), 130);
 }
 
 ZTEST_SUITE(m5pm1_mfd, NULL, NULL, NULL, NULL, NULL);

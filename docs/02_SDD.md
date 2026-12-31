@@ -227,6 +227,10 @@ The initial app must:
 - Twister build-only tests validate compileability once Zephyr is available.
 - Hardware validation uses a manual evidence checklist.
 
+The M5PM1 emulator keeps the last value written to each register until
+`emul_m5pm1_reset_log()`. Seeding a register and a failed transfer do not count as
+writes.
+
 ### 4.5 M5PM1 PMIC driver (out-of-tree module)
 
 The LCD/MIC/SPK power domain ("L3B") is gated by the M5PM1 PMIC (I2C 0x6e) via
