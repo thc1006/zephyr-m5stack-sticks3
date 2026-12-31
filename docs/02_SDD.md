@@ -353,8 +353,8 @@ framebuffer) is monochrome-only and cannot drive the RGB565 ST7789, so the app
 ships a small blitter (`app/src/gfx.c`) that expands a vendored CFB monochrome
 glyph table (`app/src/font.c`, `cfb_font_1016` 10x16, Apache-2.0, attributed)
 into RGB565 and pushes it via `display_write`. `gfx_init()` reads
-`display_get_capabilities()` to pick RGB_565 (high-byte-first) vs RGB_565X byte
-order. Buffers are a one-row fill buffer plus a one-glyph buffer (no full
+`display_get_capabilities()` to pick RGB_565X (high byte first) or RGB_565 (low
+byte first). Buffers are a one-row fill buffer plus a one-glyph buffer (no full
 framebuffer), leaving SRAM headroom for the BT stack. LVGL remains a heavier
 fallback only if richer UI is ever needed.
 

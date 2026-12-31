@@ -1,7 +1,7 @@
 # Upstream Contribution Plan
 
-Status checked on 2026-11-28 against Zephyr
-[`bc833f469ee6`](https://github.com/zephyrproject-rtos/zephyr/tree/bc833f469ee653b7755881b8850792a4e14bacbb).
+Status checked on 2027-01-01 against Zephyr
+[`6ca1ee107bf2`](https://github.com/zephyrproject-rtos/zephyr/tree/6ca1ee107bf289064886aa2d860a6130a0674969).
 Keep changes small and attach validation to the revision that was tested.
 
 ## Board and display
@@ -19,6 +19,16 @@ on the ordinary single-CS display path. Its build, flash, serial and photo
 evidence is indexed in `docs/05_VALIDATION_MATRIX.md`; it does not validate an
 out-of-range chip-select index or the current upstream head.
 
+The upstream board does not describe the LCD yet. A
+[draft PR](https://github.com/zephyrproject-rtos/zephyr/pull/131429) adds the
+panel, its backlight and the L3B supply. Until the pinned Zephyr has that change,
+the overlay here keeps its own nodes. Remove them when the pin moves past it: both
+sides define the labels `lcd_power` and `lcd_backlight`, which fails the build.
+
+The [shared ST77xx driver](https://github.com/zephyrproject-rtos/zephyr/pull/130906)
+merged on December 30. It replaces `CONFIG_ST7789V` with `CONFIG_ST77XX` and
+inverts the colors only when the node has `display-inversion`.
+
 Future board changes should move only a verified overlay delta upstream.
 Check existing nodes and bindings before proposing another driver.
 
@@ -32,17 +42,17 @@ the upstream GPIO controller.
 
 The app already estimates battery state of charge from VBAT through
 `zephyr,fuel-gauge-composite`. This is voltage-based estimation, not a charge
-count. The remaining [power task](https://github.com/thc1006/zephyr-m5stack-sticks3/issues/1)
-is charge-enable and power-source/status integration. Check the selected
-fields against the [vendor register map](https://github.com/m5stack/M5PM1/blob/main/src/M5PM1.h)
-and capture board readback evidence. Low-power and wake behavior remain in
+count. An optional [charger driver](19_M5PM1_POWER_STATUS.md) covers the software
+side of the [power task](https://github.com/thc1006/zephyr-m5stack-sticks3/issues/1):
+charge enable, charge status and power sources. It is not upstream and still
+needs board readback evidence. Low-power and wake behavior remain in
 [issue #12](https://github.com/thc1006/zephyr-m5stack-sticks3/issues/12).
 
 ## ES8311 audio
 
 The [codec driver](https://github.com/zephyrproject-rtos/zephyr/pull/113312)
-merged on November 17. Its [test-local emulator follow-up](https://github.com/zephyrproject-rtos/zephyr/pull/126135)
-is still open. Do not open another codec driver PR.
+merged on November 17, and its [test-local emulator follow-up](https://github.com/zephyrproject-rtos/zephyr/pull/126135)
+on December 16. Do not open another codec driver PR.
 
 The module now uses the merged driver and binding at `bc833f469ee6`, with
 the test-local emulator layout from PR #126135 (`0acb9c0a6f50`). It retains
@@ -61,9 +71,9 @@ Zephyr now has an [ESP32 RMT backend for pulse_io](https://github.com/zephyrproj
 including TX/RX support and an ESP32-S3 path. The [byte-transfer sample](https://github.com/zephyrproject-rtos/zephyr/tree/bc833f469ee653b7755881b8850792a4e14bacbb/samples/drivers/pulse_io/byte_transfer)
 and hardware-loopback tests are starting points for StickS3 integration.
 
-The current app uses LEDC for NEC transmission and GPIO edges for reception.
-[Issue #9](https://github.com/thc1006/zephyr-m5stack-sticks3/issues/9) now tracks
-using the existing RMT backend. Build the board overlay, verify TX/RX timing
+By default the app uses LEDC for NEC transmission and GPIO edges for reception.
+`CONFIG_APP_IR_RMT` selects an optional transport on the RMT backend, tracked in
+[issue #9](https://github.com/thc1006/zephyr-m5stack-sticks3/issues/9). Verify TX/RX timing
 and NEC decoding on the board, and retain build/flash/serial/photo evidence.
 There is no recorded StickS3 RMT run. Additional remote-control protocols and
 a generic decoder subsystem remain separate work.

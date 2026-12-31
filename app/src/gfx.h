@@ -21,8 +21,8 @@
 
 /*
  * Bring up the chosen display: DEVICE_DT_GET + device_is_ready, query
- * display_get_capabilities to lock the RGB565 wire byte order, request
- * PIXEL_FORMAT_RGB_565 if supported, and disable blanking.
+ * display_get_capabilities to lock the RGB565 wire byte order, and disable
+ * blanking.
  * Returns true on success (display ready and usable), false otherwise.
  */
 bool gfx_init(void);
