@@ -2141,6 +2141,8 @@ static int audio_i2s_stress_session(void)
 	unsigned int dry_at = 0U;
 	unsigned int canary_bad = 0U;
 	unsigned int done = 0U;
+	uint32_t tx_free;
+	uint32_t rx_free;
 	int ret;
 
 	if (!ready) {
@@ -2534,8 +2536,10 @@ static int audio_i2s_stress_session(void)
 restore:
 	stress_reset();
 
-	printk("\n  final census: tx=%u rx=%u of %u\n", k_mem_slab_num_free_get(&tx_slab),
-	       k_mem_slab_num_free_get(&rx_slab), (unsigned int)BLOCK_COUNT);
+	tx_free = k_mem_slab_num_free_get(&tx_slab);
+	rx_free = k_mem_slab_num_free_get(&rx_slab);
+	printk("\n  final census: tx=%u rx=%u of %u\n", tx_free, rx_free,
+	       (unsigned int)BLOCK_COUNT);
 
 	ret = audio_configure_chain(AUDIO_SAMPLE_RATE);
 	if (ret < 0) {
@@ -2569,6 +2573,12 @@ restore:
 	if (done != STRESS_CYCLES) {
 		printk("\n*** STRESS FAILED: stopped after %u of %u cycles ***\n\n", done,
 		       STRESS_CYCLES);
+		return -EIO;
+	}
+
+	if (tx_free != BLOCK_COUNT || rx_free != BLOCK_COUNT) {
+		printk("\n*** STRESS FAILED: final slab count tx=%u rx=%u, expected %u ***\n\n",
+		       tx_free, rx_free, (unsigned int)BLOCK_COUNT);
 		return -EIO;
 	}
 

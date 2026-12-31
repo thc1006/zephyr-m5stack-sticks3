@@ -13,6 +13,8 @@ static struct {
 	unsigned int writes, reads, starts, stops, drops, amp_offs, events;
 	unsigned int fail_write, fail_read, fail_start, fail_stop, fail_drop;
 	unsigned int allocations, fail_alloc, tail_blocks;
+	unsigned int census_drop;
+	int tx_census_delta, rx_census_delta;
 	bool stopped;
 	int amp_on_error, amp_off_error;
 	uint32_t rate;
@@ -124,6 +126,10 @@ int i2s_trigger(const struct device *dev, enum i2s_dir dir, enum i2s_trigger_cmd
 		if (++fake.drops == fake.fail_drop) {
 			return -ENOSPC;
 		}
+		if (fake.drops == fake.census_drop) {
+			tx_slab.free_count += fake.tx_census_delta;
+			rx_slab.free_count += fake.rx_census_delta;
+		}
 	}
 	return 0;
 }
@@ -234,8 +240,6 @@ static void check_stress(int expected)
 	}
 	assert(ready);
 	assert(!audio_session_lock.locked);
-	assert(tx_slab.free_count == BLOCK_COUNT);
-	assert(rx_slab.free_count == BLOCK_COUNT);
 	assert(strstr(fake.log, expected ? "STRESS FAILED" : "STRESS PASSED"));
 	if (expected) {
 		assert(!strstr(fake.log, "STRESS PASSED"));
@@ -294,14 +298,30 @@ int main(void)
 	}
 	reset();
 	check_stress(0);
+	assert(tx_slab.free_count == BLOCK_COUNT);
+	assert(rx_slab.free_count == BLOCK_COUNT);
 	cases++;
 	unsigned int allocations = fake.allocations;
+	unsigned int final_drop = fake.drops - 1U;
 
 	for (unsigned int call = 1; call <= allocations; call++) {
 		reset();
 		fake.fail_alloc = call;
 		check_stress(-EIO);
+		assert(tx_slab.free_count == BLOCK_COUNT);
+		assert(rx_slab.free_count == BLOCK_COUNT);
 		cases++;
+	}
+	/* Change the counts after the last cycle, where only the final check sees it. */
+	for (int delta = -1; delta <= 1; delta += 2) {
+		for (unsigned int dir = 0; dir < 2; dir++) {
+			reset();
+			fake.census_drop = final_drop;
+			fake.tx_census_delta = dir == 0 ? delta : 0;
+			fake.rx_census_delta = dir == 1 ? delta : 0;
+			check_stress(-EIO);
+			cases++;
+		}
 	}
 	printf("audio diagnostics: %u cases passed\n", cases);
 	return 0;
