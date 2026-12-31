@@ -1,5 +1,5 @@
 name: Prepare Zephyr
-description: Restore source inputs for a pinned Zephyr build
+description: Check the disk, restore the caches and prepare the Zephyr workspace
 inputs:
   revision:
     description: Full SHA of the Zephyr commit
@@ -7,9 +7,22 @@ inputs:
   kind:
     description: What the job builds (firmware, native or upstream-audio); only a scoped run uses it
     default: native
+  lane:
+    description: Name of the compiler cache of this job; empty for none
+    default: ''
   save-sources:
     description: Whether this job saves the source cache
     default: 'false'
+outputs:
+  ccache-key:
+    description: Key of the compiler cache for this commit
+    value: ${{ steps.keys.outputs.ccache-key }}
+  ccache-hit:
+    description: Whether the compiler cache of this commit was found
+    value: ${{ steps.ccache.outputs.cache-hit }}
+  blob-key:
+    description: Key of the radio blob cache
+    value: ${{ steps.keys.outputs.blob-key }}
 runs:
   using: composite
   steps:
@@ -49,15 +62,20 @@ runs:
       env:
         REVISION: ${{ inputs.revision }}
         KIND: ${{ inputs.kind }}
+        LANE: ${{ inputs.lane }}
         RECIPE: ${{ hashFiles('repo/scripts/ci/prepare-workspace.sh', 'repo/.github/actions/prepare-zephyr/action.yml') }}
       run: |
         profile=full
         if [[ "$CI_WORKSPACE_MODE" == scoped ]]; then profile="$KIND"; fi
         fingerprint=$(printf '%s\n' "$REVISION" "$CI_IMAGE" "$profile" "$RECIPE" | sha256sum)
         fingerprint=${fingerprint%% *}
+        prefix="ccache-v1-${RUNNER_OS}-${RUNNER_ARCH}-${fingerprint}-${LANE}-"
         echo "profile=$profile" >> "$GITHUB_OUTPUT"
         echo "source-key=west-v1-${RUNNER_OS}-${RUNNER_ARCH}-${fingerprint}" >> "$GITHUB_OUTPUT"
-        mkdir -p "$RUNNER_TEMP/zephyr-workspace"
+        echo "blob-key=blobs-v1-${RUNNER_OS}-${RUNNER_ARCH}-${fingerprint}" >> "$GITHUB_OUTPUT"
+        echo "ccache-prefix=$prefix" >> "$GITHUB_OUTPUT"
+        echo "ccache-key=${prefix}${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+        mkdir -p "$RUNNER_TEMP/zephyr-workspace" "$RUNNER_TEMP/zephyr-ccache"
 
     - name: Restore Zephyr sources
       id: sources
@@ -66,6 +84,15 @@ runs:
       with:
         path: ${{ runner.temp }}/zephyr-workspace
         key: ${{ steps.keys.outputs.source-key }}
+
+    - name: Restore compiler cache
+      id: ccache
+      if: env.CI_COLD != 'true' && inputs.lane != ''
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ${{ runner.temp }}/zephyr-ccache
+        key: ${{ steps.keys.outputs.ccache-key }}
+        restore-keys: ${{ steps.keys.outputs.ccache-prefix }}
 
     - name: Pull the pinned CI image
       shell: bash
@@ -88,12 +115,13 @@ runs:
           -w /work/ws \
           "$CI_IMAGE" \
           bash /repo/scripts/ci/prepare-workspace.sh "$REVISION" "$PROFILE"
-        du -sh "$RUNNER_TEMP/zephyr-workspace"
+        du -sh "$RUNNER_TEMP/zephyr-workspace" "$RUNNER_TEMP/zephyr-ccache"
         {
           echo "### Zephyr inputs"
           echo "- Revision: $REVISION"
           echo "- Workspace profile: $PROFILE"
           echo "- Sources restored: ${{ steps.sources.outputs.cache-hit || 'false' }}"
+          echo "- Compiler cache exact hit: ${{ steps.ccache.outputs.cache-hit || 'false' }}"
         } >> "$GITHUB_STEP_SUMMARY"
 
     - name: Save clean Zephyr sources
