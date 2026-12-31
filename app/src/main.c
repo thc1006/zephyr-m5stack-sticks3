@@ -205,6 +205,11 @@ static void input_cb(struct input_event *evt, void *user_data)
 }
 INPUT_CALLBACK_DEFINE(NULL, input_cb, NULL);
 
+static const char *sensor_subunit_sign(const struct sensor_value *value)
+{
+	return value->val1 == 0 && value->val2 < 0 ? "-" : "";
+}
+
 int main(void)
 {
 	printk("M5StickS3 Zephyr validation app\n");
@@ -419,10 +424,13 @@ int main(void)
 		int k2 = device_is_ready(g0) ? gpio_pin_get_raw(g0, KEY2_PIN) : -1;
 
 		printk("alive uptime_ms=%lld page=%d KEY1=%d KEY2=%d bat=%d soc=%d "
-		       "vin=%d imu=%d accel=[%d.%06d %d.%06d %d.%06d]\n",
+		       "vin=%d imu=%d accel=[%s%d.%06d %s%d.%06d %s%d.%06d]\n",
 		       st.uptime_ms, page, k1, k2, st.bat_mv, st.soc_pct, st.vin_mv,
-		       st.imu_ok, st.accel[0].val1, abs(st.accel[0].val2),
+		       st.imu_ok, sensor_subunit_sign(&st.accel[0]),
+		       st.accel[0].val1, abs(st.accel[0].val2),
+		       sensor_subunit_sign(&st.accel[1]),
 		       st.accel[1].val1, abs(st.accel[1].val2),
+		       sensor_subunit_sign(&st.accel[2]),
 		       st.accel[2].val1, abs(st.accel[2].val2));
 
 #ifdef CONFIG_APP_POWER_STATUS

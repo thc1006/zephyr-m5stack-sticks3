@@ -1,0 +1,8 @@
+{
+  "headers": [
+    "zephyr/kernel.h", "zephyr/device.h", "zephyr/drivers/gpio.h",
+    "zephyr/drivers/sensor.h", "zephyr/input/input.h",
+    "zephyr/dt-bindings/input/input-event-codes.h", "zephyr/sys/atomic.h",
+    "zephyr/sys/printk.h"
+  ]
+}

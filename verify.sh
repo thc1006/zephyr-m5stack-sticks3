@@ -29,4 +29,6 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 python3 scripts/sync_es8311_upstream.py "$tmp" > /dev/null
 
+python3 tests/host/run.py heartbeat
+
 echo "verify.sh: OK"

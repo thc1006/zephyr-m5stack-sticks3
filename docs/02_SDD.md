@@ -350,6 +350,9 @@ small and separate (board port, ES8311 codec, M5PM1 MFD/ADC). Feature gating kee
 the default build blob-free and green; BLE/audio builds require their overlay
 config and `west blobs fetch hal_espressif`.
 
+The heartbeat prints the minus sign of accelerations between -1 and 0, where the
+integer part of the `sensor_value` is 0.
+
 ### 4.7 Text rendering (RGB565 font blitter)
 
 The demo renders text without a heavy GUI library. CFB (Zephyr's character

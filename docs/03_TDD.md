@@ -177,6 +177,13 @@ Covers:
 - shell scripts pass `bash -n`.
 - markdown files have no obvious unresolved placeholders except intentional TODO markers.
 
+`verify.sh` also runs the host tests. They build an app source file with fake Zephyr
+APIs and need a C compiler. Without one they are skipped with a message, or fail when
+`CI` is set.
+
+- `python3 tests/host/run.py heartbeat` runs the main loop and checks the printed
+  accelerations.
+
 ## Zephyr build tests
 
 Run after bootstrapping Zephyr:
