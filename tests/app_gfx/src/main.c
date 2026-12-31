@@ -22,6 +22,7 @@ static enum display_pixel_format requested;
 static unsigned int requests;
 static struct display_buffer_descriptor last_desc;
 static unsigned int writes;
+static int blanking_ret;
 
 static int capture_write(const struct device *dev, const uint16_t x, const uint16_t y,
 			 const struct display_buffer_descriptor *desc, const void *buf)
@@ -59,7 +60,7 @@ static int capture_set_pixel_format(const struct device *dev, const enum display
 static int capture_blanking_off(const struct device *dev)
 {
 	ARG_UNUSED(dev);
-	return 0;
+	return blanking_ret;
 }
 
 static DEVICE_API(display, capture_api) = {
@@ -165,4 +166,36 @@ ZTEST(app_gfx, test_writes_complete_the_frame)
 	zassert_equal(frame_incomplete_byte(), 0U);
 }
 
-ZTEST_SUITE(app_gfx, NULL, NULL, NULL, NULL, NULL);
+ZTEST(app_gfx, test_unblank_error_keeps_drawing_off)
+{
+	start(PIXEL_FORMAT_RGB_565X);
+	blanking_ret = -EIO;
+	zassert_false(gfx_init());
+	zassert_false(gfx_ready());
+	gfx_fill_rect(0, 0, 1, 1, GFX_RED);
+	gfx_draw_char(0, 0, GFX_RED, GFX_BLUE, 'A');
+	zassert_equal(writes, 0U);
+
+	blanking_ret = 0;
+	zassert_true(gfx_init());
+	gfx_fill_rect(0, 0, 1, 1, GFX_RED);
+	zassert_equal(writes, 1U);
+}
+
+/* display_blanking_off() returns this for a driver that has no blanking control. */
+ZTEST(app_gfx, test_display_without_blanking_is_ready)
+{
+	blanking_ret = -ENOSYS;
+	start(PIXEL_FORMAT_RGB_565X);
+	zassert_true(gfx_ready());
+	gfx_fill_rect(0, 0, 1, 1, GFX_RED);
+	zassert_equal(writes, 1U);
+}
+
+static void before(void *fixture)
+{
+	ARG_UNUSED(fixture);
+	blanking_ret = 0;
+}
+
+ZTEST_SUITE(app_gfx, NULL, NULL, before, NULL, NULL);
