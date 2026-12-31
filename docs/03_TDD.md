@@ -133,6 +133,8 @@ the rate sweep, for codec stop before transport DROP or DRAIN.
 `tests/app_audio_diagnostics` builds `audio.c` on the host with fake APIs. It makes the
 sweep's cleanup calls fail and checks their order and the returned error. It needs a C
 compiler. Without one it is skipped with a message, or fails when `CI` is set.
+It also fails each canary allocation in turn. The stress test must then fail and still
+return every block.
 
 ## Build-helper and feature-status corrections (2026-12-04)
 
