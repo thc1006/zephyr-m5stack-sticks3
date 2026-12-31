@@ -54,6 +54,7 @@ static inline void put_px(uint8_t *buf, size_t i, uint16_t color)
 bool gfx_init(void)
 {
 	struct display_capabilities caps;
+	int ret;
 
 	ready = false;
 
@@ -80,7 +81,12 @@ bool gfx_init(void)
 		}
 	}
 
-	display_blanking_off(disp);
+	/* -ENOSYS only means that the driver has no blanking control. */
+	ret = display_blanking_off(disp);
+	if (ret < 0 && ret != -ENOSYS) {
+		LOG_ERR("Display unblank failed (%d)", ret);
+		return false;
+	}
 	LOG_INF("Display ready (%dx%d)", LCD_W, LCD_H);
 
 	ready = true;

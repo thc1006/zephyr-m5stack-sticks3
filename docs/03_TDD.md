@@ -6,6 +6,9 @@
 is written to it. It is built with `-ftrivial-auto-var-init=pattern`, so a descriptor
 field that is left unset is not zero by chance.
 
+After an unblank error, drawing must stay off until `gfx_init()` succeeds. `-ENOSYS`
+must not turn it off.
+
 The LCD test on the board is still needed.
 
 ## M5PM1 charger and power status (2026-12-07, issue #1)
