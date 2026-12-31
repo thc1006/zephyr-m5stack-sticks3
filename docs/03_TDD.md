@@ -227,6 +227,9 @@ load-bearing. The 4 tests:
 - **VBAT read** — `adc_read()` on logical channel 1 returns the seeded VBAT
   millivolts (a wrong register/byte-order/channel yields a different value).
 
+A fifth test writes one register once and another 130 times, and reads back the last
+value of both.
+
 ### ES8311 codec
 
 `tests/drivers/audio/es8311` exercises the in-repo ES8311 codec driver against
