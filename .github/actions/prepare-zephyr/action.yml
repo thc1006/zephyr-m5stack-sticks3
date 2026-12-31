@@ -1,0 +1,34 @@
+name: Prepare Zephyr
+description: Check that the runner has room for the CI image and a Zephyr build
+runs:
+  using: composite
+  steps:
+    - name: Check runner disk
+      # The image takes up to 25.2 GiB, a full workspace 6.0 GiB, and the cache
+      # archive and the build output about 1.2 GiB.
+      id: disk
+      shell: bash
+      run: |
+        docker_root=$(docker info --format '{{.DockerRootDir}}')
+        df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$docker_root"
+        df -Pk "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$docker_root" |
+          awk 'NR > 1 && $4 < 50 * 1024 * 1024 { low = 1 }
+               END { print "cleanup=" (low ? "true" : "false") }' >> "$GITHUB_OUTPUT"
+
+    - name: Free runner disk when needed
+      # Pinned to the v1.3.1 commit: this action runs sudo rm -rf across the runner,
+      # so a moving reference would be a supply-chain hole. On 2026-12-31 it took 101
+      # to 269 seconds per job, on runners that already had 85 to 89 GiB free.
+      if: steps.disk.outputs.cleanup == 'true'
+      uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
+      with:
+        tool-cache: false
+
+    - name: Verify runner disk
+      shell: bash
+      run: |
+        docker_root=$(docker info --format '{{.DockerRootDir}}')
+        df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$docker_root"
+        df -Pk "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$docker_root" |
+          awk 'NR > 1 && $4 < 40 * 1024 * 1024 { low = 1 }
+               END { if (low) { print "Insufficient disk space after cleanup"; exit 1 } }'
