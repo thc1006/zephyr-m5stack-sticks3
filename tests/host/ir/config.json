@@ -1,0 +1,7 @@
+{
+  "headers": ["zephyr/kernel.h", "zephyr/device.h", "zephyr/drivers/gpio.h",
+              "zephyr/drivers/pwm.h", "zephyr/logging/log.h",
+              "zephyr/spinlock.h", "zephyr/sys/atomic.h"],
+  "sources": ["app/src/nec.c"],
+  "cases": ["repeat", "invalid", "frame", "wrap", "resume"]
+}
