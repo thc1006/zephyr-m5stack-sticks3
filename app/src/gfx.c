@@ -6,10 +6,9 @@
  * Byte order: mipi_dbi_spi_write_display() is byte-transparent (it ARG_UNUSEs
  * the pixel format and ships the buffer bytes verbatim to the panel), so the
  * app owns the on-wire byte order. We read display_get_capabilities() once at
- * init: PIXEL_FORMAT_RGB_565 means high-byte-first on the wire (matches the
- * proven P0 fill_screen and the board's default CONFIG_ST7789V_RGB565);
- * PIXEL_FORMAT_RGB_565X means the swapped (low-byte-first) order. Anything
- * else falls back to high-byte-first.
+ * init: PIXEL_FORMAT_RGB_565X is high byte first, the order the StickS3 panel is
+ * set up for, and PIXEL_FORMAT_RGB_565 is low byte first. Anything else falls
+ * back to high byte first.
  *
  * Glyph bit-unpacking mirrors Zephyr cfb.c draw_char_vtmono()/get_glyph_byte()
  * for an LSB-first VPACKED font (font1016). See font.h for the (x,y)->bit map.
@@ -32,7 +31,7 @@ LOG_MODULE_REGISTER(gfx, LOG_LEVEL_INF);
 
 static const struct device *const disp = DEVICE_DT_GET(DISPLAY_NODE);
 static bool ready;
-/* true: write high byte first (RGB_565). false: low byte first (RGB_565X). */
+/* true: write high byte first (RGB_565X). false: low byte first (RGB_565). */
 static bool hi_byte_first = true;
 
 /* One-row scratch for fills (LCD_W pixels * 2 bytes). */
@@ -65,23 +64,20 @@ bool gfx_init(void)
 
 	display_get_capabilities(disp, &caps);
 
-	if (caps.current_pixel_format == PIXEL_FORMAT_RGB_565X) {
+	if (caps.current_pixel_format == PIXEL_FORMAT_RGB_565) {
 		hi_byte_first = false;
-		LOG_INF("Pixel format RGB_565X (low byte first)");
+		LOG_INF("Pixel format RGB_565 (low byte first)");
 	} else {
-		/* RGB_565 and any unexpected value: high byte first. */
+		/* RGB_565X and any unexpected value: high byte first. */
 		hi_byte_first = true;
-		if (caps.current_pixel_format != PIXEL_FORMAT_RGB_565) {
-			LOG_WRN("Unexpected pixel format %d; assuming RGB_565",
+		if (caps.current_pixel_format != PIXEL_FORMAT_RGB_565X) {
+			LOG_WRN("Unexpected pixel format %d; assuming RGB_565X",
 				caps.current_pixel_format);
+			/* Request it if the driver allows; ignore -ENOTSUP. */
+			(void)display_set_pixel_format(disp, PIXEL_FORMAT_RGB_565X);
 		} else {
-			LOG_INF("Pixel format RGB_565 (high byte first)");
+			LOG_INF("Pixel format RGB_565X (high byte first)");
 		}
-	}
-
-	/* Request RGB565 if the driver allows it; ignore -ENOTSUP otherwise. */
-	if (caps.current_pixel_format != PIXEL_FORMAT_RGB_565) {
-		(void)display_set_pixel_format(disp, PIXEL_FORMAT_RGB_565);
 	}
 
 	display_blanking_off(disp);
