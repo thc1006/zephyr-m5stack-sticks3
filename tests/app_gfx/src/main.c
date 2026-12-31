@@ -4,7 +4,7 @@
  *
  * Checks the bytes gfx.c hands to the display driver, on a display that keeps them.
  */
-#define DT_DRV_COMPAT test_capture_display
+#define DT_DRV_COMPAT vnd_capture_display
 
 #include <errno.h>
 #include <string.h>

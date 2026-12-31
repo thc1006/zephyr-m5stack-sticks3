@@ -3,6 +3,6 @@
 
 description: Display that keeps the bytes written to it, for tests
 
-compatible: "test,capture-display"
+compatible: "vnd,capture-display"
 
 include: display-controller.yaml

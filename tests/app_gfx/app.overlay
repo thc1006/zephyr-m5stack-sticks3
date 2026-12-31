@@ -9,7 +9,7 @@
 	};
 
 	capture: capture {
-		compatible = "test,capture-display";
+		compatible = "vnd,capture-display";
 		width = <135>;
 		height = <240>;
 	};
