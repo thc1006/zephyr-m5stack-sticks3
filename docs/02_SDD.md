@@ -358,6 +358,7 @@ byte first).
 Drawing stays off when unblanking fails. `-ENOSYS` is not a failure: it means
 that the driver has no blanking control.
 Every write starts from a zeroed descriptor.
+A glyph at the edge of the panel is packed to its visible pixels.
 Buffers are a one-row fill buffer plus a one-glyph buffer (no full
 framebuffer), leaving SRAM headroom for the BT stack. LVGL remains a heavier
 fallback only if richer UI is ever needed.

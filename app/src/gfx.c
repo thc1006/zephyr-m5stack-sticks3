@@ -160,9 +160,19 @@ void gfx_draw_char(uint16_t x, uint16_t y, uint16_t fg, uint16_t bg, char c)
 	struct display_buffer_descriptor desc = {0};
 	const uint8_t *glyph;
 	uint8_t uc = (uint8_t)c;
+	uint16_t w = FONT_WIDTH;
+	uint16_t h = FONT_HEIGHT;
 
 	if (!ready || x >= LCD_W || y >= LCD_H) {
 		return;
+	}
+
+	/* Clip to panel. Only the visible pixels go into glyph_buf. */
+	if ((uint32_t)x + w > LCD_W) {
+		w = (uint16_t)(LCD_W - x);
+	}
+	if ((uint32_t)y + h > LCD_H) {
+		h = (uint16_t)(LCD_H - y);
 	}
 
 	/* Map unsupported characters to space so layout stays aligned. */
@@ -176,31 +186,20 @@ void gfx_draw_char(uint16_t x, uint16_t y, uint16_t fg, uint16_t bg, char c)
 	 * RGB565 block. Pixel (gx, gy) is set iff
 	 *   glyph[gx * FONT_BYTES_PER_COL + (gy / 8)] & BIT(gy % 8).
 	 */
-	for (uint16_t gy = 0; gy < FONT_HEIGHT; gy++) {
-		for (uint16_t gx = 0; gx < FONT_WIDTH; gx++) {
+	for (uint16_t gy = 0; gy < h; gy++) {
+		for (uint16_t gx = 0; gx < w; gx++) {
 			uint8_t byte = glyph[gx * FONT_BYTES_PER_COL + (gy / 8U)];
 			bool on = (byte & BIT(gy % 8U)) != 0U;
-			size_t idx = (size_t)gy * FONT_WIDTH + gx;
+			size_t idx = (size_t)gy * w + gx;
 
 			put_px(glyph_buf, idx, on ? fg : bg);
 		}
 	}
 
-	/* Clip width/height if the glyph would run off the panel edge. */
-	uint16_t w = FONT_WIDTH;
-	uint16_t h = FONT_HEIGHT;
-
-	if ((uint32_t)x + w > LCD_W) {
-		w = (uint16_t)(LCD_W - x);
-	}
-	if ((uint32_t)y + h > LCD_H) {
-		h = (uint16_t)(LCD_H - y);
-	}
-
-	desc.buf_size = (uint32_t)FONT_WIDTH * h * 2U;
+	desc.buf_size = (uint32_t)w * h * 2U;
 	desc.width = w;
 	desc.height = h;
-	desc.pitch = FONT_WIDTH; /* glyph_buf rows are always FONT_WIDTH wide */
+	desc.pitch = w;
 
 	(void)display_write(disp, x, y, &desc, glyph_buf);
 }

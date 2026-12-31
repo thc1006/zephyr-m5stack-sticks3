@@ -9,6 +9,8 @@ field that is left unset is not zero by chance.
 After an unblank error, drawing must stay off until `gfx_init()` succeeds. `-ENOSYS`
 must not turn it off.
 
+A clipped glyph must have the same pixels as that part of a whole glyph, and no padding.
+
 The LCD test on the board is still needed.
 
 ## M5PM1 charger and power status (2026-12-07, issue #1)
