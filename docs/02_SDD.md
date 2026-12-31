@@ -468,6 +468,9 @@ build pulls the Espressif controller HAL blob and requires
   context is freed, which silently left the device non-discoverable. Deferring
   to `k_work` fixes it (found on hardware, HW-012).
 
+A GATT read or an advertising restart can interrupt a telemetry update. Both copy the
+telemetry under a spinlock, release it, and pass the copy to the Bluetooth API.
+
 ### 4.11 IR transmit + receive (gated `CONFIG_APP_IR`)
 
 Optional consumer-IR (NEC) over the on-board IR TX LED (G46) and IR receiver

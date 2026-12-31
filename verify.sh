@@ -33,4 +33,6 @@ python3 tests/host/run.py heartbeat
 
 python3 tests/host/run.py ir
 
+python3 tests/host/run.py ble
+
 echo "verify.sh: OK"

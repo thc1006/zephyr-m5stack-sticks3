@@ -1,0 +1,21 @@
+{
+  "headers": [
+    "zephyr/kernel.h",
+    "zephyr/spinlock.h",
+    "zephyr/drivers/sensor.h",
+    "zephyr/sys/atomic.h",
+    "zephyr/sys/byteorder.h",
+    "zephyr/logging/log.h",
+    "zephyr/bluetooth/bluetooth.h",
+    "zephyr/bluetooth/conn.h",
+    "zephyr/bluetooth/gatt.h",
+    "zephyr/bluetooth/uuid.h"
+  ],
+  "cases": [
+    "wire",
+    "partial",
+    "lifecycle",
+    "read_interleave",
+    "concurrent"
+  ]
+}

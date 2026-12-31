@@ -187,6 +187,8 @@ APIs and need a C compiler. Without one they are skipped with a message, or fail
   frame, an invalid frame, a counter that wraps, and a frame cut off by a transmission.
   Its `concurrent` case decodes frames in one thread and reads them in two others.
   The timing of a real interrupt needs a board.
+- `python3 tests/host/run.py ble` checks the bytes that are read and advertised, partial
+  reads, and updates during a read. The controller and the radio need a board.
 
 ## Zephyr build tests
 
