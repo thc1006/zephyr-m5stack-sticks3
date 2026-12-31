@@ -12,6 +12,8 @@ enum event { AMP_OFF, CODEC_STOP, TRANSPORT_DROP };
 static struct {
 	unsigned int writes, reads, starts, stops, drops, amp_offs, events;
 	unsigned int fail_write, fail_read, fail_start, fail_stop, fail_drop;
+	unsigned int allocations, fail_alloc, tail_blocks;
+	bool stopped;
 	int amp_on_error, amp_off_error;
 	uint32_t rate;
 	uint64_t time_us;
@@ -74,6 +76,10 @@ unsigned int k_mem_slab_num_free_get(struct k_mem_slab *slab) { return slab->fre
 
 int k_mem_slab_alloc(struct k_mem_slab *slab, void **block, int timeout)
 {
+	if (++fake.allocations == fake.fail_alloc) {
+		*block = NULL;
+		return -ENOMEM;
+	}
 	for (size_t i = 0; i < ARRAY_SIZE(slab->blocks); i++) {
 		if (!slab->owned[i]) {
 			slab->owned[i] = true;
@@ -82,6 +88,7 @@ int k_mem_slab_alloc(struct k_mem_slab *slab, void **block, int timeout)
 			return 0;
 		}
 	}
+	*block = NULL;
 	return -ENOMEM;
 }
 
@@ -106,6 +113,12 @@ int i2s_configure(const struct device *dev, enum i2s_dir dir, const struct i2s_c
 
 int i2s_trigger(const struct device *dev, enum i2s_dir dir, enum i2s_trigger_cmd cmd)
 {
+	if (cmd == I2S_TRIGGER_START) {
+		fake.stopped = false;
+	} else if (cmd == I2S_TRIGGER_STOP || cmd == I2S_TRIGGER_DRAIN) {
+		fake.stopped = true;
+		fake.tail_blocks = 1;
+	}
 	if (cmd == I2S_TRIGGER_DROP) {
 		record_event(TRANSPORT_DROP);
 		if (++fake.drops == fake.fail_drop) {
@@ -137,6 +150,12 @@ int i2s_buf_read(const struct device *dev, void *block, size_t *size)
 
 	if (++fake.reads == fake.fail_read) {
 		return -EPIPE;
+	}
+	if (fake.stopped) {
+		if (fake.tail_blocks == 0) {
+			return -EIO;
+		}
+		fake.tail_blocks--;
 	}
 	assert(*size == BLOCK_SIZE);
 	for (unsigned int i = 0; i < BLOCK_FRAMES; i++) {
@@ -205,6 +224,24 @@ static void check_sweep(int expected)
 	}
 }
 
+static void check_stress(int expected)
+{
+	int result = audio_i2s_stress();
+
+	if (result != expected) {
+		fprintf(stderr, "expected %d, got %d\n%s", expected, result, fake.log);
+		assert(result == expected);
+	}
+	assert(ready);
+	assert(!audio_session_lock.locked);
+	assert(tx_slab.free_count == BLOCK_COUNT);
+	assert(rx_slab.free_count == BLOCK_COUNT);
+	assert(strstr(fake.log, expected ? "STRESS FAILED" : "STRESS PASSED"));
+	if (expected) {
+		assert(!strstr(fake.log, "STRESS PASSED"));
+	}
+}
+
 int main(void)
 {
 	unsigned int cases = 0;
@@ -253,6 +290,17 @@ int main(void)
 		fake.fail_start = call;
 		fake.amp_off_error = -EIO;
 		check_sweep(-EBUSY);
+		cases++;
+	}
+	reset();
+	check_stress(0);
+	cases++;
+	unsigned int allocations = fake.allocations;
+
+	for (unsigned int call = 1; call <= allocations; call++) {
+		reset();
+		fake.fail_alloc = call;
+		check_stress(-EIO);
 		cases++;
 	}
 	printf("audio diagnostics: %u cases passed\n", cases);

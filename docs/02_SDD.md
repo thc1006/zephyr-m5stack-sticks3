@@ -140,6 +140,8 @@ be tested with the codec emulator and a fault-injected I2S backend. This
 synchronization does not establish new audio hardware behavior.
 The rate sweep reports an error from switching the amplifier off. It still stops
 the codec and I2S, and it returns an earlier error if there was one.
+The I2S stress canary reads and frees only the blocks it got. It fails the test when
+it got fewer than were free.
 
 ## 1. Purpose
 

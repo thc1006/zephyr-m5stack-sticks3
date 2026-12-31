@@ -2472,7 +2472,9 @@ static int audio_i2s_stress_session(void)
 		 */
 		if (i <= 2U) {
 			void *blk[BLOCK_COUNT];
+			unsigned int expected = k_mem_slab_num_free_get(&rx_slab);
 			unsigned int n = 0U;
+			unsigned int acquired = 0U;
 			unsigned int clobbered = 0U;
 
 			while (n < BLOCK_COUNT &&
@@ -2483,15 +2485,19 @@ static int audio_i2s_stress_session(void)
 			for (unsigned int b = 0U; b < n; b++) {
 				k_mem_slab_free(&rx_slab, blk[b]);
 			}
+			if (n != expected) {
+				printk("*** STRESS: canary acquired %u of %u free blocks ***\n",
+				       n, expected);
+				goto restore;
+			}
 
 			k_msleep(50);
 
-			for (unsigned int b = 0U; b < n; b++) {
-				if (k_mem_slab_alloc(&rx_slab, &blk[b], K_NO_WAIT) != 0) {
-					break;
-				}
+			while (acquired < n &&
+			       k_mem_slab_alloc(&rx_slab, &blk[acquired], K_NO_WAIT) == 0) {
+				acquired++;
 			}
-			for (unsigned int b = 0U; b < n; b++) {
+			for (unsigned int b = 0U; b < acquired; b++) {
 				const uint8_t *p = blk[b];
 
 				for (size_t k = sizeof(void *); k < BLOCK_SIZE; k++) {
@@ -2501,8 +2507,13 @@ static int audio_i2s_stress_session(void)
 					}
 				}
 			}
-			for (unsigned int b = 0U; b < n; b++) {
+			for (unsigned int b = 0U; b < acquired; b++) {
 				k_mem_slab_free(&rx_slab, blk[b]);
+			}
+			if (acquired != n) {
+				printk("*** STRESS: canary reacquired %u of %u blocks ***\n",
+				       acquired, n);
+				goto restore;
 			}
 
 			printk("    c%u.canary  stamped %u free rx blocks, waited 50 ms, "
