@@ -1,0 +1,16 @@
+/*
+ * Copyright (c) 2027 Hsiu-Chi Tsai
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	chosen {
+		zephyr,display = &capture;
+	};
+
+	capture: capture {
+		compatible = "test,capture-display";
+		width = <135>;
+		height = <240>;
+	};
+};

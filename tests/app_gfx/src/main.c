@@ -1,0 +1,141 @@
+/*
+ * Copyright (c) 2027 Hsiu-Chi Tsai
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Checks the bytes gfx.c hands to the display driver, on a display that keeps them.
+ */
+#define DT_DRV_COMPAT test_capture_display
+
+#include <errno.h>
+#include <string.h>
+#include <zephyr/drivers/display.h>
+#include <zephyr/ztest.h>
+
+#include "gfx.h"
+
+#define WIDTH  DT_INST_PROP(0, width)
+#define HEIGHT DT_INST_PROP(0, height)
+
+static uint8_t panel[HEIGHT][WIDTH][2];
+static enum display_pixel_format format;
+static enum display_pixel_format requested;
+static unsigned int requests;
+
+static int capture_write(const struct device *dev, const uint16_t x, const uint16_t y,
+			 const struct display_buffer_descriptor *desc, const void *buf)
+{
+	const uint8_t *src = buf;
+
+	ARG_UNUSED(dev);
+	zassert_true(x + desc->width <= WIDTH && y + desc->height <= HEIGHT);
+	for (uint16_t row = 0; row < desc->height; row++) {
+		memcpy(panel[y + row][x], &src[row * desc->pitch * 2U], desc->width * 2U);
+	}
+	return 0;
+}
+
+static void capture_get_capabilities(const struct device *dev, struct display_capabilities *caps)
+{
+	ARG_UNUSED(dev);
+	memset(caps, 0, sizeof(*caps));
+	caps->x_resolution = WIDTH;
+	caps->y_resolution = HEIGHT;
+	caps->supported_pixel_formats = format;
+	caps->current_pixel_format = format;
+}
+
+static int capture_set_pixel_format(const struct device *dev, const enum display_pixel_format fmt)
+{
+	ARG_UNUSED(dev);
+	requested = fmt;
+	requests++;
+	return -ENOTSUP;
+}
+
+static int capture_blanking_off(const struct device *dev)
+{
+	ARG_UNUSED(dev);
+	return 0;
+}
+
+static DEVICE_API(display, capture_api) = {
+	.write = capture_write,
+	.get_capabilities = capture_get_capabilities,
+	.set_pixel_format = capture_set_pixel_format,
+	.blanking_off = capture_blanking_off,
+};
+
+DEVICE_DT_INST_DEFINE(0, NULL, NULL, NULL, NULL, POST_KERNEL, CONFIG_DISPLAY_INIT_PRIORITY,
+		      &capture_api);
+
+static void start(enum display_pixel_format fmt)
+{
+	format = fmt;
+	requests = 0U;
+	zassert_true(gfx_init());
+}
+
+static void expect_fill(uint16_t color, uint8_t first, uint8_t second)
+{
+	memset(panel, 0xA5, sizeof(panel));
+	gfx_clear(color);
+	for (size_t y = 0; y < HEIGHT; y++) {
+		for (size_t x = 0; x < WIDTH; x++) {
+			zassert_true(panel[y][x][0] == first && panel[y][x][1] == second,
+				     "color 0x%04x at %zu,%zu: %02x %02x, expected %02x %02x",
+				     color, x, y, panel[y][x][0], panel[y][x][1], first, second);
+		}
+	}
+}
+
+/* The StickS3 panel is set up for this order. */
+ZTEST(app_gfx, test_rgb565x_is_high_byte_first)
+{
+	start(PIXEL_FORMAT_RGB_565X);
+	expect_fill(GFX_RED, 0xF8, 0x00);
+	expect_fill(GFX_GREEN, 0x07, 0xE0);
+	expect_fill(GFX_BLUE, 0x00, 0x1F);
+	zassert_equal(requests, 0U);
+}
+
+ZTEST(app_gfx, test_rgb565_is_low_byte_first)
+{
+	start(PIXEL_FORMAT_RGB_565);
+	expect_fill(GFX_RED, 0x00, 0xF8);
+	expect_fill(GFX_GREEN, 0xE0, 0x07);
+	expect_fill(GFX_BLUE, 0x1F, 0x00);
+	zassert_equal(requests, 0U);
+}
+
+ZTEST(app_gfx, test_other_format_asks_for_rgb565x)
+{
+	start(PIXEL_FORMAT_RGB_888);
+	zassert_equal(requests, 1U);
+	zassert_equal(requested, PIXEL_FORMAT_RGB_565X);
+	expect_fill(GFX_RED, 0xF8, 0x00);
+}
+
+/* Text goes through its own buffer, so check it apart from the fills. */
+ZTEST(app_gfx, test_text_uses_the_same_order)
+{
+	static const uint8_t red[] = {0xF8, 0x00};
+	static const uint8_t blue[] = {0x00, 0x1F};
+	unsigned int fg = 0U;
+	unsigned int bg = 0U;
+
+	start(PIXEL_FORMAT_RGB_565X);
+	gfx_draw_char(0, 0, GFX_RED, GFX_BLUE, 'S');
+	for (size_t y = 0; y < gfx_font_h(); y++) {
+		for (size_t x = 0; x < gfx_font_w(); x++) {
+			if (memcmp(panel[y][x], red, sizeof(red)) == 0) {
+				fg++;
+			} else {
+				zassert_mem_equal(panel[y][x], blue, sizeof(blue));
+				bg++;
+			}
+		}
+	}
+	zassert_true(fg > 0U && bg > 0U);
+}
+
+ZTEST_SUITE(app_gfx, NULL, NULL, NULL, NULL, NULL);
