@@ -1,5 +1,15 @@
 name: Prepare Zephyr
-description: Check that the runner has room for the CI image and a Zephyr build
+description: Restore source inputs for a pinned Zephyr build
+inputs:
+  revision:
+    description: Full SHA of the Zephyr commit
+    required: true
+  kind:
+    description: What the job builds (firmware, native or upstream-audio); only a scoped run uses it
+    default: native
+  save-sources:
+    description: Whether this job saves the source cache
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -32,3 +42,66 @@ runs:
         df -Pk "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$docker_root" |
           awk 'NR > 1 && $4 < 40 * 1024 * 1024 { low = 1 }
                END { if (low) { print "Insufficient disk space after cleanup"; exit 1 } }'
+
+    - name: Define cache keys
+      id: keys
+      shell: bash
+      env:
+        REVISION: ${{ inputs.revision }}
+        KIND: ${{ inputs.kind }}
+        RECIPE: ${{ hashFiles('repo/scripts/ci/prepare-workspace.sh', 'repo/.github/actions/prepare-zephyr/action.yml') }}
+      run: |
+        profile=full
+        if [[ "$CI_WORKSPACE_MODE" == scoped ]]; then profile="$KIND"; fi
+        fingerprint=$(printf '%s\n' "$REVISION" "$CI_IMAGE" "$profile" "$RECIPE" | sha256sum)
+        fingerprint=${fingerprint%% *}
+        echo "profile=$profile" >> "$GITHUB_OUTPUT"
+        echo "source-key=west-v1-${RUNNER_OS}-${RUNNER_ARCH}-${fingerprint}" >> "$GITHUB_OUTPUT"
+        mkdir -p "$RUNNER_TEMP/zephyr-workspace"
+
+    - name: Restore Zephyr sources
+      id: sources
+      if: env.CI_COLD != 'true'
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ${{ runner.temp }}/zephyr-workspace
+        key: ${{ steps.keys.outputs.source-key }}
+
+    - name: Pull the pinned CI image
+      shell: bash
+      run: |
+        docker_root=$(docker info --format '{{.DockerRootDir}}')
+        df -h "$RUNNER_TEMP" "$docker_root"
+        docker pull "$CI_IMAGE"
+
+    - name: Prepare the pinned workspace
+      shell: bash
+      env:
+        REVISION: ${{ inputs.revision }}
+        PROFILE: ${{ steps.keys.outputs.profile }}
+      run: |
+        docker run --rm \
+          --user "$(id -u):$(id -g)" \
+          -e HOME=/tmp/ci-home \
+          -v "$GITHUB_WORKSPACE/repo:/repo:ro" \
+          -v "$RUNNER_TEMP/zephyr-workspace:/work/ws" \
+          -w /work/ws \
+          "$CI_IMAGE" \
+          bash /repo/scripts/ci/prepare-workspace.sh "$REVISION" "$PROFILE"
+        du -sh "$RUNNER_TEMP/zephyr-workspace"
+        {
+          echo "### Zephyr inputs"
+          echo "- Revision: $REVISION"
+          echo "- Workspace profile: $PROFILE"
+          echo "- Sources restored: ${{ steps.sources.outputs.cache-hit || 'false' }}"
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Save clean Zephyr sources
+      if: >-
+        env.CI_COLD != 'true' &&
+        github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+        inputs.save-sources == 'true' && steps.sources.outputs.cache-hit != 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ${{ runner.temp }}/zephyr-workspace
+        key: ${{ steps.keys.outputs.source-key }}

@@ -4,6 +4,7 @@ name: CI
 # scoped Zephyr compliance pass (issue #17). Everything is built out-of-tree
 # against a pinned upstream Zephyr (ZEPHYR_EXTRA_MODULES = this repo, whose
 # board now lives upstream) inside the official Zephyr CI container.
+# Runs share the Zephyr sources. Every build starts in an empty directory.
 #
 # The container is run via `docker run` on a plain runner, NOT via `container:`,
 # which pulls the image before any step can check or free the disk (issue #20).
@@ -12,6 +13,17 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      cold:
+        description: Do not use cached sources, for comparison
+        type: boolean
+        default: false
+      workspace:
+        description: Fetch all modules (full) or only those each job needs (scoped)
+        type: choice
+        options: [full, scoped]
+        default: full
 
 # Least privilege. There was no permissions block here at all, so every job ran
 # with the default GITHUB_TOKEN scope, which is read/write on a push to this repo,
@@ -21,17 +33,19 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ inputs.workspace || 'full' }}-${{ inputs.cold || false }}
   cancel-in-progress: true
 
 env:
-  ZEPHYR_REV: 697b32395
+  ZEPHYR_REV: 697b32395414c8f11a3199479dccf49b9338a1aa
   # ghcr.io/zephyrproject-rtos/ci image whose bundled SDK is 1.0.1.
   # Pinned by digest, not by tag: a tag can be re-pointed at different content
   # without anything in this repo changing.
   CI_IMAGE: ghcr.io/zephyrproject-rtos/ci:v0.29.1@sha256:37e841452087905085ffcd82ed44a223f3e7eb86bf9316443a313ae07e09cfe0
   # The image bundles the SDK at this path; point cmake straight at it.
   SDK_DIR: /opt/toolchains/zephyr-sdk-1.0.1
+  CI_WORKSPACE_MODE: ${{ inputs.workspace || 'full' }}
+  CI_COLD: ${{ inputs.cold == true && 'true' || 'false' }}
 
 jobs:
   repo-integrity:
@@ -78,11 +92,21 @@ jobs:
           # checkout stores the token in .git/config by default, and the container
           # below mounts this directory. Nothing here needs to talk to git again.
           persist-credentials: false
-      - name: Prepare runner
+      - name: Prepare Zephyr
+        id: prepare
         uses: ./repo/.github/actions/prepare-zephyr
+        with:
+          revision: ${{ matrix.revision || env.ZEPHYR_REV }}
+          kind: firmware
+          save-sources: ${{ matrix.name == 'default' || matrix.name == 'ir-rmt' }}
+
       - name: Build (${{ matrix.name }})
         run: |
+          mkdir -p "${{ github.workspace }}/build-artifacts"
           docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp/ci-home \
+            -v "$RUNNER_TEMP/zephyr-workspace:/work/ws" \
             -e ZEPHYR_REV="${{ matrix.revision || env.ZEPHYR_REV }}" \
             -e ZEPHYR_SDK_INSTALL_DIR="$SDK_DIR" \
             -e OVERLAY="${{ matrix.overlay }}" \
@@ -94,18 +118,15 @@ jobs:
             -v "${{ github.workspace }}/build-artifacts:/out" \
             "$CI_IMAGE" \
             bash -c 'set -eo pipefail
+              mkdir -p "$HOME"
               # The linker map and the resolved .config are what a reviewer needs to
               # check a claim after the fact: the 8 MB ext_dram_seg the PSRAM work
               # rests on is read off exactly these, and they were being deleted with
               # the container. The trap copies them out whether the build passes or
               # fails, without swallowing the build result.
-              trap "mkdir -p /out/$NAME; cp -f build/zephyr/.config build/zephyr/zephyr.map /out/$NAME/ 2>/dev/null || true" EXIT
-              mkdir -p /work && cd /work
-              # Check the revision out by hand: west init --mr wants a branch or a
-              # tag, and no released tag carries this board yet.
-              mkdir ws && git clone --filter=blob:none https://github.com/zephyrproject-rtos/zephyr.git ws/zephyr
-              git -C ws/zephyr checkout --detach "$ZEPHYR_REV"
-              cd ws && west init -l zephyr && west update --narrow -o=--depth=1 && west zephyr-export
+              trap "mkdir -p /out/$NAME; cp -f /work/ws/.ci-source-* build/zephyr/.config build/zephyr/zephyr.map /out/$NAME/ 2>/dev/null || true" EXIT
+              cd /work/ws
+              west zephyr-export
               if [ "$NAME" != "ir-rmt" ]; then export ZEPHYR_EXTRA_MODULES=/repo; fi
               if [ "$BLOB" = "true" ]; then west blobs fetch hal_espressif; fi
               args=(-p always -b m5stack_sticks3/esp32s3/procpu "/repo/$APP")
@@ -115,11 +136,6 @@ jobs:
               [ ${#extra[@]} -gt 0 ] && args+=(-- "${extra[@]}")
               west build "${args[@]}"
             '
-
-      - name: Hand the build evidence back to the runner
-        # The container writes as root, and the upload step does not run as root.
-        if: always()
-        run: sudo chown -R "$(id -u):$(id -g)" "${{ github.workspace }}/build-artifacts" || true
 
       - name: Keep the build evidence
         if: always()
@@ -141,8 +157,12 @@ jobs:
           # checkout stores the token in .git/config by default, and the container
           # below mounts this directory. Nothing here needs to talk to git again.
           persist-credentials: false
-      - name: Prepare runner
+      - name: Prepare Zephyr
+        id: prepare
         uses: ./repo/.github/actions/prepare-zephyr
+        with:
+          revision: ${{ env.ZEPHYR_REV }}
+
       - name: Twister (native_sim)
         run: |
           # The output directory is bind-mounted OUT of the container. It used to
@@ -160,26 +180,23 @@ jobs:
           # EBUSY, "Device or resource busy".
           mkdir -p "${{ github.workspace }}/twister-artifacts"
           docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp/ci-home \
+            -v "$RUNNER_TEMP/zephyr-workspace:/work/ws" \
             -e ZEPHYR_REV="$ZEPHYR_REV" \
             -e ZEPHYR_SDK_INSTALL_DIR="$SDK_DIR" \
             -v "${{ github.workspace }}/repo:/repo:ro" \
             -v "${{ github.workspace }}/twister-artifacts:/out" \
             "$CI_IMAGE" \
             bash -c 'set -eo pipefail
-              mkdir -p /work && cd /work
-              # Check the revision out by hand: west init --mr wants a branch or a
-              # tag, and no released tag carries this board yet.
-              mkdir ws && git clone --filter=blob:none https://github.com/zephyrproject-rtos/zephyr.git ws/zephyr
-              git -C ws/zephyr checkout --detach "$ZEPHYR_REV"
-              cd ws && west init -l zephyr && west update --narrow -o=--depth=1 && west zephyr-export
+              mkdir -p "$HOME"
+              cd /work/ws
+              west zephyr-export
+              trap "cp /work/ws/.ci-source-* /out/ 2>/dev/null || true" EXIT
               export ZEPHYR_EXTRA_MODULES=/repo
               west twister -p native_sim --inline-logs -v -T /repo/tests -O /out/twister-out
+              test -s /out/twister-out/twister.json
             '
-
-      - name: Hand the artifacts back to the runner
-        # The container writes as root, and the upload step does not run as root.
-        if: always()
-        run: sudo chown -R "$(id -u):$(id -g)" "${{ github.workspace }}/twister-artifacts" || true
 
       - name: Keep the twister artifacts
         # if: always() - the run that FAILS is the one whose artifacts are worth
@@ -221,30 +238,35 @@ jobs:
         with:
           path: repo
           persist-credentials: false
-      - name: Prepare runner
+      - name: Prepare Zephyr
+        id: prepare
         uses: ./repo/.github/actions/prepare-zephyr
+        with:
+          revision: ${{ env.ZEPHYR_MAIN_REV }}
+          kind: upstream-audio
+          save-sources: 'true'
+
       - name: Graft the driver into upstream main and build it
         run: |
           mkdir -p "${{ github.workspace }}/upstream-artifacts"
           docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp/ci-home \
+            -v "$RUNNER_TEMP/zephyr-workspace:/work/ws" \
             -e ZEPHYR_MAIN_REV="$ZEPHYR_MAIN_REV" \
             -e ZEPHYR_SDK_INSTALL_DIR="$SDK_DIR" \
             -v "${{ github.workspace }}/repo:/repo:ro" \
             -v "${{ github.workspace }}/upstream-artifacts:/out" \
             "$CI_IMAGE" \
             bash -c 'set -eo pipefail
-              mkdir -p /work && cd /work
-              # Clone and check out the SHA by hand rather than through west init
-              # --mr, which wants a branch or a tag.
-              git clone --filter=blob:none https://github.com/zephyrproject-rtos/zephyr.git zephyr
-              git -C zephyr checkout --detach "$ZEPHYR_MAIN_REV"
-              west init -l zephyr
-              west update --narrow -o=--depth=1
+              mkdir -p "$HOME"
+              cd /work/ws
               west zephyr-export
 
-              bash /repo/scripts/graft_es8311_upstream.sh /work/zephyr
+              trap "cp /work/ws/.ci-source-* /out/ 2>/dev/null || true" EXIT
+              bash /repo/scripts/graft_es8311_upstream.sh /work/ws/zephyr
 
-              cd /work/zephyr
+              cd /work/ws/zephyr
               # checkpatch on exactly the file that would be submitted.
               ./scripts/checkpatch.pl --no-tree -f drivers/audio/es8311.c
 
@@ -260,10 +282,6 @@ jobs:
               fi
               echo "es8311.c.obj built against upstream main $ZEPHYR_MAIN_REV"
             '
-
-      - name: Hand the artifacts back to the runner
-        if: always()
-        run: sudo chown -R "$(id -u):$(id -g)" "${{ github.workspace }}/upstream-artifacts" || true
 
       - name: Keep the upstream build evidence
         if: always()
@@ -290,11 +308,17 @@ jobs:
           # below mounts this directory. Nothing here needs to talk to git again.
           persist-credentials: false
           fetch-depth: 0
-      - name: Prepare runner
+      - name: Prepare Zephyr
         uses: ./repo/.github/actions/prepare-zephyr
+        with:
+          revision: ${{ env.ZEPHYR_REV }}
+
       - name: Compliance (subset that fits an out-of-tree module repo)
         run: |
           docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp/ci-home \
+            -v "$RUNNER_TEMP/zephyr-workspace:/work/ws" \
             -e ZEPHYR_REV="$ZEPHYR_REV" \
             -e ZEPHYR_SDK_INSTALL_DIR="$SDK_DIR" \
             -e BASE_SHA="${{ github.event.pull_request.base.sha }}" \
@@ -302,12 +326,9 @@ jobs:
             -v "${{ github.workspace }}/repo:/repo" \
             "$CI_IMAGE" \
             bash -c 'set -eo pipefail
-              mkdir -p /work && cd /work
-              # Check the revision out by hand: west init --mr wants a branch or a
-              # tag, and no released tag carries this board yet.
-              mkdir ws && git clone --filter=blob:none https://github.com/zephyrproject-rtos/zephyr.git ws/zephyr
-              git -C ws/zephyr checkout --detach "$ZEPHYR_REV"
-              cd ws && west init -l zephyr && west update --narrow -o=--depth=1 && west zephyr-export
+              mkdir -p "$HOME"
+              cd /work/ws
+              west zephyr-export
               export ZEPHYR_BASE=/work/ws/zephyr
               git config --global --add safe.directory /repo
               cd /repo
