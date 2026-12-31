@@ -192,6 +192,36 @@ ZTEST(app_gfx, test_display_without_blanking_is_ready)
 	zassert_equal(writes, 1U);
 }
 
+/* The pinned ST7789V driver sends the padding of a row as pixels. */
+ZTEST(app_gfx, test_clipped_glyph_has_no_padding)
+{
+	static const struct {
+		uint16_t x, y, width, height;
+	} cases[] = {
+		{WIDTH - 5, 0, 5, 16},
+		{0, HEIGHT - 5, 10, 5},
+		{WIDTH - 5, HEIGHT - 5, 5, 5},
+		{WIDTH - 1, 0, 1, 16},
+	};
+
+	start(PIXEL_FORMAT_RGB_565X);
+	/* The whole glyph, away from the edges, is the reference. */
+	gfx_draw_char(20, 20, GFX_RED, GFX_BLUE, 'A');
+	zassert_equal(last_desc.pitch, gfx_font_w());
+	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+		gfx_draw_char(cases[i].x, cases[i].y, GFX_RED, GFX_BLUE, 'A');
+		zassert_equal(last_desc.width, cases[i].width);
+		zassert_equal(last_desc.height, cases[i].height);
+		zassert_equal(last_desc.pitch, cases[i].width);
+		zassert_equal(last_desc.buf_size, cases[i].width * cases[i].height * 2U);
+		for (uint16_t row = 0; row < cases[i].height; row++) {
+			zassert_mem_equal(panel[cases[i].y + row][cases[i].x],
+					  panel[20 + row][20], cases[i].width * 2U,
+					  "case %zu row %u", i, row);
+		}
+	}
+}
+
 static void before(void *fixture)
 {
 	ARG_UNUSED(fixture);
