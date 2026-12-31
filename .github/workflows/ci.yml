@@ -5,11 +5,8 @@ name: CI
 # against a pinned upstream Zephyr (ZEPHYR_EXTRA_MODULES = this repo, whose
 # board now lives upstream) inside the official Zephyr CI container.
 #
-# The container is run via `docker run` on a plain runner, NOT via `container:`:
-# the ~10 GB image exhausts the default runner disk during the `container:`
-# image pull ("no space left on device"), which flaked ~2 random jobs per run
-# (issue #20). Freeing the runner's pre-installed packages first, then pulling
-# the image ourselves, removes that.
+# The container is run via `docker run` on a plain runner, NOT via `container:`,
+# which pulls the image before any step can check or free the disk (issue #20).
 
 on:
   push:
@@ -75,19 +72,14 @@ jobs:
           - { name: wifi, overlay: "overlay-wifi.conf", dtc: "overlay-wifi.overlay", blob: true }
           - { name: demo, overlay: "overlay-ble.conf;overlay-audio.conf;overlay-ir.conf", dtc: "", blob: true }
     steps:
-      - name: Free runner disk
-        # Pinned to the v1.3.1 commit. This action runs sudo rm -rf across the
-        # runner and prunes the Docker runtime that every later step uses, so a
-        # moving @main reference is a supply-chain hole, not a convenience.
-        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
-        with:
-          tool-cache: false
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           path: repo
           # checkout stores the token in .git/config by default, and the container
           # below mounts this directory. Nothing here needs to talk to git again.
           persist-credentials: false
+      - name: Prepare runner
+        uses: ./repo/.github/actions/prepare-zephyr
       - name: Build (${{ matrix.name }})
         run: |
           docker run --rm \
@@ -143,19 +135,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - name: Free runner disk
-        # Pinned to the v1.3.1 commit. This action runs sudo rm -rf across the
-        # runner and prunes the Docker runtime that every later step uses, so a
-        # moving @main reference is a supply-chain hole, not a convenience.
-        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
-        with:
-          tool-cache: false
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           path: repo
           # checkout stores the token in .git/config by default, and the container
           # below mounts this directory. Nothing here needs to talk to git again.
           persist-credentials: false
+      - name: Prepare runner
+        uses: ./repo/.github/actions/prepare-zephyr
       - name: Twister (native_sim)
         run: |
           # The output directory is bind-mounted OUT of the container. It used to
@@ -230,14 +217,12 @@ jobs:
     env:
       ZEPHYR_MAIN_REV: 0a9cc79d760f387df304892f6e0bba92b62adeaf # main @ 2026-07-11
     steps:
-      - name: Free runner disk
-        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
-        with:
-          tool-cache: false
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           path: repo
           persist-credentials: false
+      - name: Prepare runner
+        uses: ./repo/.github/actions/prepare-zephyr
       - name: Graft the driver into upstream main and build it
         run: |
           mkdir -p "${{ github.workspace }}/upstream-artifacts"
@@ -298,13 +283,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - name: Free runner disk
-        # Pinned to the v1.3.1 commit. This action runs sudo rm -rf across the
-        # runner and prunes the Docker runtime that every later step uses, so a
-        # moving @main reference is a supply-chain hole, not a convenience.
-        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
-        with:
-          tool-cache: false
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           path: repo
@@ -312,6 +290,8 @@ jobs:
           # below mounts this directory. Nothing here needs to talk to git again.
           persist-credentials: false
           fetch-depth: 0
+      - name: Prepare runner
+        uses: ./repo/.github/actions/prepare-zephyr
       - name: Compliance (subset that fits an out-of-tree module repo)
         run: |
           docker run --rm \
