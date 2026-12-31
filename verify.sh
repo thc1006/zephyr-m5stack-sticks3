@@ -17,6 +17,7 @@ done < <(find . \( -path './.git' -o -path './.claude' \) -prune -o -type f -nam
 # and take under a second, so there is no reason for CI not to actually run them.
 bash scripts/test_check_es8311_gate.sh
 python3 scripts/test_zephyr_gates.py
+python3 tests/app_audio_diagnostics/run.py
 bash scripts/check_es8311_readiness.sh
 
 # The upstream form of the driver is generated from the tracked copy, and the

@@ -1650,12 +1650,15 @@ static int sweep_one(uint32_t rate)
 
 stop:
 	SWEEP_STEP(rate, "stop");
-	(void)gpio_pin_set_dt(&amp_gpio, 0);
 	{
+		int amp_ret = gpio_pin_set_dt(&amp_gpio, 0);
 		int stop_ret = sweep_reset_i2s();
 
+		if (amp_ret < 0) {
+			printk("SWEEP %-6u FAIL amp off=%d\n", rate, amp_ret);
+		}
 		if (ret == 0) {
-			ret = stop_ret;
+			ret = amp_ret < 0 ? amp_ret : stop_ret;
 		}
 	}
 

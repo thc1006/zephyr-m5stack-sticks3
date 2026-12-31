@@ -130,6 +130,9 @@ helper with the real emulated codec: show that the legacy output-only call
 leaves RX muted, then check RX start/stop ordering, direction isolation and
 rollback on I2S/codec start errors. Trace all app cleanup paths, including
 the rate sweep, for codec stop before transport DROP or DRAIN.
+`tests/app_audio_diagnostics` builds `audio.c` on the host with fake APIs. It makes the
+sweep's cleanup calls fail and checks their order and the returned error. It needs a C
+compiler. Without one it is skipped with a message, or fails when `CI` is set.
 
 ## Build-helper and feature-status corrections (2026-12-04)
 
