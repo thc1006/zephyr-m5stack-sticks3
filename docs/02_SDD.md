@@ -509,7 +509,8 @@ tracks its integration. The existing implementation is:
   register on the "IR act" counter. See TDD HW-005.
 
 The GPIO receiver ignores a NEC repeat until it has decoded a frame, because a repeat
-carries no address or command.
+carries no address or command. A spinlock protects the last frame, so the address and
+the command that are read belong together.
 
 ### 4.12 Wi-Fi station: scan + connect (gated `CONFIG_APP_WIFI`)
 

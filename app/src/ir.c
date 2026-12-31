@@ -6,6 +6,8 @@
 #include "nec.h"
 
 #include <zephyr/kernel.h>
+#include <zephyr/spinlock.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/pwm.h>
@@ -130,11 +132,12 @@ static uint32_t rx_idx;
 static uint32_t last_edge_cyc;
 static uint16_t pending_mark_us;
 static bool have_pending_mark;
-static volatile uint32_t rx_count;
-static volatile bool rx_have_frame;
-static volatile uint8_t rx_addr;
-static volatile uint8_t rx_cmd;
-static volatile uint32_t rx_edges; /* IR activity: total RX-line edges (any protocol) */
+static struct k_spinlock rx_lock;
+static uint32_t rx_count;
+static bool rx_have_frame;
+static uint8_t rx_addr;
+static uint8_t rx_cmd;
+static atomic_t rx_edges; /* IR activity: total RX-line edges (any protocol) */
 
 static inline uint16_t dcyc_to_us(uint32_t dcyc)
 {
@@ -153,9 +156,12 @@ static void process_pair(uint16_t mark_us, uint16_t space_us)
 	 */
 	if (mark_us >= 7000U && mark_us <= 11000U) {
 		if (space_us >= 1800U && space_us <= 2700U) {
+			k_spinlock_key_t key = k_spin_lock(&rx_lock);
+
 			if (rx_have_frame) {
 				rx_count++; /* repeat frame: keep the last addr/cmd */
 			}
+			k_spin_unlock(&rx_lock, key);
 			rx_idx = 0U;
 			return;
 		}
@@ -181,10 +187,13 @@ static void process_pair(uint16_t mark_us, uint16_t space_us)
 
 	if (rx_idx >= NEC_FRAME_EVENTS) {
 		if (nec_decode(rx_buf, NEC_FRAME_EVENTS, &f) == NEC_DECODE_OK) {
+			k_spinlock_key_t key = k_spin_lock(&rx_lock);
+
 			rx_addr = f.addr;
 			rx_cmd = f.cmd;
 			rx_have_frame = true;
 			rx_count++;
+			k_spin_unlock(&rx_lock, key);
 		}
 		rx_idx = 0U;
 	}
@@ -201,7 +210,7 @@ static void ir_rx_edge(const struct device *port, struct gpio_callback *cb,
 	ARG_UNUSED(cb);
 	ARG_UNUSED(pins);
 
-	rx_edges++;
+	atomic_inc(&rx_edges);
 	last_edge_cyc = now;
 	level = gpio_pin_get_dt(&ir_rx); /* physical level (active-high spec) */
 
@@ -257,12 +266,19 @@ static void ir_rx_resume(void)
 
 uint32_t ir_rx_count(void)
 {
-	return rx_count;
+	k_spinlock_key_t key = k_spin_lock(&rx_lock);
+	uint32_t count = rx_count;
+
+	k_spin_unlock(&rx_lock, key);
+	return count;
 }
 
 bool ir_rx_last(uint8_t *addr, uint8_t *cmd)
 {
+	k_spinlock_key_t key = k_spin_lock(&rx_lock);
+
 	if (!rx_have_frame) {
+		k_spin_unlock(&rx_lock, key);
 		return false;
 	}
 	if (addr != NULL) {
@@ -271,12 +287,13 @@ bool ir_rx_last(uint8_t *addr, uint8_t *cmd)
 	if (cmd != NULL) {
 		*cmd = rx_cmd;
 	}
+	k_spin_unlock(&rx_lock, key);
 	return true;
 }
 
 uint32_t ir_rx_edges(void)
 {
-	return rx_edges;
+	return (uint32_t)atomic_get(&rx_edges);
 }
 
 #else /* no ir-rx-gpios */

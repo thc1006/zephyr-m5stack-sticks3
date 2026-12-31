@@ -185,6 +185,8 @@ APIs and need a C compiler. Without one they are skipped with a message, or fail
   accelerations.
 - `python3 tests/host/run.py ir` feeds edges to the GPIO callback: a repeat before any
   frame, an invalid frame, a counter that wraps, and a frame cut off by a transmission.
+  Its `concurrent` case decodes frames in one thread and reads them in two others.
+  The timing of a real interrupt needs a board.
 
 ## Zephyr build tests
 
