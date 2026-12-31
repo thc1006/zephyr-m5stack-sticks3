@@ -28,6 +28,60 @@ static void frame(uint8_t addr, uint8_t cmd, bool valid)
 	}
 }
 
+#if !HOST_NO_RX
+static atomic_bool threads_start;
+static atomic_uint mixed_frames;
+
+static void *publish_frames(void *unused)
+{
+	while (!atomic_load(&threads_start)) {
+		sched_yield();
+	}
+	for (unsigned int i = 0; i < 50000; i++) {
+		frame((i & 1U) ? 0x55 : 0xaa, (i & 1U) ? 0xaa : 0x55, true);
+	}
+	return NULL;
+}
+
+static void *read_frames(void *unused)
+{
+	while (!atomic_load(&threads_start)) {
+		sched_yield();
+	}
+	for (unsigned int i = 0; i < 100000; i++) {
+		uint8_t addr, cmd;
+
+		if (!ir_rx_last(&addr, &cmd) ||
+		    !((addr == 0x55 && cmd == 0xaa) ||
+		      (addr == 0xaa && cmd == 0x55))) {
+			atomic_fetch_add(&mixed_frames, 1);
+		}
+		(void)ir_rx_count();
+		(void)ir_rx_edges();
+	}
+	return NULL;
+}
+
+static void concurrent_frames(void)
+{
+	pthread_t writer, readers[2];
+
+	frame(0x55, 0xaa, true);
+	assert(pthread_create(&writer, NULL, publish_frames, NULL) == 0);
+	for (size_t i = 0; i < 2; i++) {
+		assert(pthread_create(&readers[i], NULL, read_frames, NULL) == 0);
+	}
+	atomic_store(&threads_start, true);
+	assert(pthread_join(writer, NULL) == 0);
+	for (size_t i = 0; i < 2; i++) {
+		assert(pthread_join(readers[i], NULL) == 0);
+	}
+	assert(atomic_load(&mixed_frames) == 0);
+	assert(ir_rx_count() == 50001);
+	assert(ir_rx_edges() == 50001U * 66U);
+}
+#endif
+
 int main(int argc, char **argv)
 {
 	uint8_t addr = 0xa5, cmd = 0x5a;
@@ -78,6 +132,8 @@ int main(int argc, char **argv)
 		pair(9000, 2250);
 		assert(ir_rx_count() == 2);
 		assert(ir_rx_last(&addr, &cmd) && addr == 0x12 && cmd == 0x34);
+	} else if (strcmp(name, "concurrent") == 0) {
+		concurrent_frames();
 	} else {
 		return 2;
 	}
