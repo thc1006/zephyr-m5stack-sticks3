@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Prepare source inputs only. They are cached before anything is built.
+# Fetch the Zephyr sources and nothing else, because CI caches the result.
 set -euo pipefail
 
 revision=${1:?expected a full Zephyr commit SHA}

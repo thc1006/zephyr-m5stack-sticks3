@@ -4,7 +4,8 @@ name: CI
 # scoped Zephyr compliance pass (issue #17). Everything is built out-of-tree
 # against a pinned upstream Zephyr (ZEPHYR_EXTRA_MODULES = this repo, whose
 # board now lives upstream) inside the official Zephyr CI container.
-# Runs share the Zephyr sources. Every build starts in an empty directory.
+# Runs share the Zephyr sources and compiler objects. Every build starts in an
+# empty directory.
 #
 # The container is run via `docker run` on a plain runner, NOT via `container:`,
 # which pulls the image before any step can check or free the disk (issue #20).
@@ -16,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       cold:
-        description: Do not use cached sources, for comparison
+        description: Do not use any cache
         type: boolean
         default: false
       workspace:
@@ -46,6 +47,10 @@ env:
   SDK_DIR: /opt/toolchains/zephyr-sdk-1.0.1
   CI_WORKSPACE_MODE: ${{ inputs.workspace || 'full' }}
   CI_COLD: ${{ inputs.cold == true && 'true' || 'false' }}
+  USE_CCACHE: ${{ inputs.cold == true && '0' || '1' }}
+  CCACHE_DIR: /ccache
+  CCACHE_MAXSIZE: 128MiB
+  CCACHE_COMPILERCHECK: content
 
 jobs:
   repo-integrity:
@@ -98,7 +103,16 @@ jobs:
         with:
           revision: ${{ matrix.revision || env.ZEPHYR_REV }}
           kind: firmware
+          lane: build-${{ matrix.name }}
           save-sources: ${{ matrix.name == 'default' || matrix.name == 'ir-rmt' }}
+
+      - name: Restore radio blobs
+        id: blobs
+        if: matrix.blob && env.CI_COLD != 'true'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/zephyr-workspace/modules/hal/espressif/zephyr/blobs
+          key: ${{ steps.prepare.outputs.blob-key }}
 
       - name: Build (${{ matrix.name }})
         run: |
@@ -106,7 +120,9 @@ jobs:
           docker run --rm \
             --user "$(id -u):$(id -g)" \
             -e HOME=/tmp/ci-home \
+            -e USE_CCACHE -e CCACHE_DIR -e CCACHE_MAXSIZE -e CCACHE_COMPILERCHECK \
             -v "$RUNNER_TEMP/zephyr-workspace:/work/ws" \
+            -v "$RUNNER_TEMP/zephyr-ccache:/ccache" \
             -e ZEPHYR_REV="${{ matrix.revision || env.ZEPHYR_REV }}" \
             -e ZEPHYR_SDK_INSTALL_DIR="$SDK_DIR" \
             -e OVERLAY="${{ matrix.overlay }}" \
@@ -119,23 +135,44 @@ jobs:
             "$CI_IMAGE" \
             bash -c 'set -eo pipefail
               mkdir -p "$HOME"
+              ccache --zero-stats
               # The linker map and the resolved .config are what a reviewer needs to
               # check a claim after the fact: the 8 MB ext_dram_seg the PSRAM work
               # rests on is read off exactly these, and they were being deleted with
               # the container. The trap copies them out whether the build passes or
               # fails, without swallowing the build result.
-              trap "mkdir -p /out/$NAME; cp -f /work/ws/.ci-source-* build/zephyr/.config build/zephyr/zephyr.map /out/$NAME/ 2>/dev/null || true" EXIT
+              trap "mkdir -p /out/$NAME; ccache --show-stats | tee /out/$NAME/ccache.txt || true; cp -f /work/ws/.ci-source-* build/zephyr/.config build/zephyr/zephyr.map /out/$NAME/ 2>/dev/null || true" EXIT
               cd /work/ws
               west zephyr-export
               if [ "$NAME" != "ir-rmt" ]; then export ZEPHYR_EXTRA_MODULES=/repo; fi
               if [ "$BLOB" = "true" ]; then west blobs fetch hal_espressif; fi
               args=(-p always -b m5stack_sticks3/esp32s3/procpu "/repo/$APP")
-              extra=()
+              extra=(-DUSE_CCACHE="$USE_CCACHE")
               [ -n "$OVERLAY" ] && extra+=(-DEXTRA_CONF_FILE="$OVERLAY")
               [ -n "$DTC" ] && extra+=(-DEXTRA_DTC_OVERLAY_FILE="$DTC")
               [ ${#extra[@]} -gt 0 ] && args+=(-- "${extra[@]}")
               west build "${args[@]}"
             '
+
+      - name: Save compiler cache
+        if: >-
+          success() && env.CI_COLD != 'true' &&
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          steps.prepare.outputs.ccache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/zephyr-ccache
+          key: ${{ steps.prepare.outputs.ccache-key }}
+
+      - name: Save radio blobs
+        if: >-
+          success() && env.CI_COLD != 'true' && matrix.name == 'wifi' &&
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          steps.blobs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/zephyr-workspace/modules/hal/espressif/zephyr/blobs
+          key: ${{ steps.prepare.outputs.blob-key }}
 
       - name: Keep the build evidence
         if: always()
@@ -162,6 +199,7 @@ jobs:
         uses: ./repo/.github/actions/prepare-zephyr
         with:
           revision: ${{ env.ZEPHYR_REV }}
+          lane: native-tests
 
       - name: Twister (native_sim)
         run: |
@@ -182,7 +220,9 @@ jobs:
           docker run --rm \
             --user "$(id -u):$(id -g)" \
             -e HOME=/tmp/ci-home \
+            -e USE_CCACHE -e CCACHE_DIR -e CCACHE_MAXSIZE -e CCACHE_COMPILERCHECK \
             -v "$RUNNER_TEMP/zephyr-workspace:/work/ws" \
+            -v "$RUNNER_TEMP/zephyr-ccache:/ccache" \
             -e ZEPHYR_REV="$ZEPHYR_REV" \
             -e ZEPHYR_SDK_INSTALL_DIR="$SDK_DIR" \
             -v "${{ github.workspace }}/repo:/repo:ro" \
@@ -190,13 +230,25 @@ jobs:
             "$CI_IMAGE" \
             bash -c 'set -eo pipefail
               mkdir -p "$HOME"
+              ccache --zero-stats
               cd /work/ws
               west zephyr-export
-              trap "cp /work/ws/.ci-source-* /out/ 2>/dev/null || true" EXIT
+              trap "ccache --show-stats | tee /out/ccache.txt || true; cp /work/ws/.ci-source-* /out/ 2>/dev/null || true" EXIT
               export ZEPHYR_EXTRA_MODULES=/repo
-              west twister -p native_sim --inline-logs -v -T /repo/tests -O /out/twister-out
+              west twister -p native_sim --inline-logs -v -T /repo/tests \
+                -x "USE_CCACHE=$USE_CCACHE" -O /out/twister-out
               test -s /out/twister-out/twister.json
             '
+
+      - name: Save compiler cache
+        if: >-
+          success() && env.CI_COLD != 'true' &&
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          steps.prepare.outputs.ccache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/zephyr-ccache
+          key: ${{ steps.prepare.outputs.ccache-key }}
 
       - name: Keep the twister artifacts
         # if: always() - the run that FAILS is the one whose artifacts are worth
@@ -244,6 +296,7 @@ jobs:
         with:
           revision: ${{ env.ZEPHYR_MAIN_REV }}
           kind: upstream-audio
+          lane: upstream-main
           save-sources: 'true'
 
       - name: Graft the driver into upstream main and build it
@@ -252,7 +305,9 @@ jobs:
           docker run --rm \
             --user "$(id -u):$(id -g)" \
             -e HOME=/tmp/ci-home \
+            -e USE_CCACHE -e CCACHE_DIR -e CCACHE_MAXSIZE -e CCACHE_COMPILERCHECK \
             -v "$RUNNER_TEMP/zephyr-workspace:/work/ws" \
+            -v "$RUNNER_TEMP/zephyr-ccache:/ccache" \
             -e ZEPHYR_MAIN_REV="$ZEPHYR_MAIN_REV" \
             -e ZEPHYR_SDK_INSTALL_DIR="$SDK_DIR" \
             -v "${{ github.workspace }}/repo:/repo:ro" \
@@ -260,10 +315,11 @@ jobs:
             "$CI_IMAGE" \
             bash -c 'set -eo pipefail
               mkdir -p "$HOME"
+              ccache --zero-stats
               cd /work/ws
               west zephyr-export
 
-              trap "cp /work/ws/.ci-source-* /out/ 2>/dev/null || true" EXIT
+              trap "ccache --show-stats | tee /out/ccache.txt || true; cp /work/ws/.ci-source-* /out/ 2>/dev/null || true" EXIT
               bash /repo/scripts/graft_es8311_upstream.sh /work/ws/zephyr
 
               cd /work/ws/zephyr
@@ -271,7 +327,7 @@ jobs:
               ./scripts/checkpatch.pl --no-tree -f drivers/audio/es8311.c
 
               west twister -p native_sim -T tests/drivers/build_all/audio \
-                --inline-logs -v -O /out/twister-out
+                --inline-logs -v -x "USE_CCACHE=$USE_CCACHE" -O /out/twister-out
 
               # A green twister does NOT mean the driver was compiled: if the DT node
               # or the Kconfig line failed to land, the codec is simply absent and the
@@ -282,6 +338,16 @@ jobs:
               fi
               echo "es8311.c.obj built against upstream main $ZEPHYR_MAIN_REV"
             '
+
+      - name: Save compiler cache
+        if: >-
+          success() && env.CI_COLD != 'true' &&
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          steps.prepare.outputs.ccache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/zephyr-ccache
+          key: ${{ steps.prepare.outputs.ccache-key }}
 
       - name: Keep the upstream build evidence
         if: always()
